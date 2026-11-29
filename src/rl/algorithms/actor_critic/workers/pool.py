@@ -52,6 +52,9 @@ class _StepBuffer:
     x_action: torch.Tensor     # (B, 3) long: action type, state-local selection offset, Monster target rank
     x_ascension: torch.Tensor  # (B,) long. Each game's ascension under the live position
 
+    # The share of new games that start from Pandora's Box, written by the Actor
+    x_pandora_share_current: torch.Tensor  # () float64
+
     # One row per game, written by the worker
     x_reward: torch.Tensor        # (B, K)
     x_done: torch.Tensor          # (B,)
@@ -73,8 +76,9 @@ class _WorkerHandle:
 class Workers:
     """The Actor's handle on its environment workers.
 
-    Pass it to `step_workers`, `write_ascensions`, `snapshot_to_device` and `stop_workers`. The
-    worker package owns its shared storage and processes.
+    Pass it to `step_workers`, `write_ascensions`, `write_pandora_share_current`,
+    `snapshot_to_device` and `stop_workers`. The worker package owns its shared storage and
+    processes.
     """
 
     _step_buffers: list[_StepBuffer]  # One per worker, in game order
@@ -89,7 +93,7 @@ def start_workers(
     ascension_current: float,
     gamma: float,
     seed: int,
-    pandora_share: float,
+    pandora_share_current: float,
 ) -> Workers:
     """Start `num_workers` processes, each stepping an equal share of the `num_envs` games.
 
@@ -107,8 +111,8 @@ def start_workers(
         The discount the games' rewards and discounted returns use.
     seed : int
         The seed each worker's own seed derives from.
-    pandora_share : float
-        The probability that each new game starts from Pandora's Box.
+    pandora_share_current : float
+        The share of the games that start from Pandora's Box.
 
     Returns
     -------
@@ -131,9 +135,10 @@ def start_workers(
     # Boolean flag to signal shutdown
     x_stop = torch.tensor(False).share_memory_()
 
-    # Create workers' contaienr and write the curriculum's current ascension level
+    # Create workers' contaienr and write the curriculum's current ascension and Pandora share
     workers = Workers(step_buffers, [], ctx.Queue(), x_stop)
     write_ascensions(workers, ascension_current)
+    write_pandora_share_current(workers, pandora_share_current)
 
     try:
         for idx_step_buffer, step_buffer in enumerate(step_buffers):
@@ -151,7 +156,6 @@ def start_workers(
                     x_stop,
                     seed * 7919 + idx_step_buffer,
                     gamma,
-                    pandora_share,
                 ),
                 daemon=True,
             )
@@ -190,6 +194,7 @@ def _allocate_step_buffers(num_buffers: int, buffer_size: int) -> list[_StepBuff
     step_buffer = _StepBuffer(
         x_action=torch.zeros(num_buffers, buffer_size, 3, dtype=torch.long),
         x_ascension=torch.zeros(num_buffers, buffer_size, dtype=torch.long),
+        x_pandora_share_current=torch.zeros(num_buffers, dtype=torch.float64),
         x_reward=torch.zeros(num_buffers, buffer_size, len(RewardStream), dtype=torch.float32),
         x_done=torch.zeros(num_buffers, buffer_size, dtype=torch.float32),
         x_num_discount=torch.zeros(num_buffers, buffer_size, dtype=torch.long),
@@ -290,6 +295,22 @@ def write_ascensions(workers: Workers, ascension_current: float) -> None:
         step_buffer.x_ascension.copy_(x_ascension_worker)
 
 
+def write_pandora_share_current(workers: Workers, pandora_share_current: float) -> None:
+    """Write the share of new games that start from Pandora's Box.
+
+    A game reads it the next time it resets.
+
+    Parameters
+    ----------
+    workers : Workers
+        The handle returned by `start_workers`.
+    pandora_share_current : float
+        The share of new games that start from Pandora's Box.
+    """
+    for step_buffer in workers._step_buffers:
+        step_buffer.x_pandora_share_current.fill_(pandora_share_current)
+
+
 def _wait_for_replies(worker_handles: list[_WorkerHandle]) -> None:
     """Wait for every worker's reply, checking that it and the Learner are still alive.
 
@@ -387,13 +408,12 @@ def _worker_loop(
     x_stop: torch.Tensor,
     seed: int,
     gamma: float,
-    pandora_share: float,
 ) -> None:
     """Run one shard of the games until the stop flag is set.
 
     It writes their first states, then on each request steps every game with its sampled action
     and writes the rewards, dones, discount counts and new states. A game whose episode ended is
-    replaced by a new one at its current ascension.
+    replaced by a new one at its current ascension and Pandora share.
 
     Parameters
     ----------
@@ -411,21 +431,20 @@ def _worker_loop(
         The worker's seed, fixed for the run.
     gamma : float
         The discount the games' rewards and discounted returns use.
-    pandora_share : float
-        The probability that each new game starts from Pandora's Box.
     """
     set_rng_seeds(seed)
     torch.set_num_threads(1)
 
     # Initialize environments and gather initial observations
+    pandora_share_current = float(step_buffer.x_pandora_share_current)
     batch_env = []
     batch_game_state = []
     episode_results = []
     for ascension in step_buffer.x_ascension.tolist():
-        env, game_state = _new_env_training(ascension, pandora_share)
+        env, game_state, pandora_start = _new_env_training(ascension, pandora_share_current)
         batch_env.append(env)
         batch_game_state.append(game_state)
-        episode_results.append(EpisodeResult()) 
+        episode_results.append(EpisodeResult(pandora_start=pandora_start))
 
     # Write initial encodings into the shared step buffer and signal the Actor
     encode_states_into(
@@ -438,6 +457,7 @@ def _worker_loop(
     # Loop
     while _wait_for_request(sph_request, x_stop):
         batch_ascension = step_buffer.x_ascension.tolist()
+        pandora_share_current = float(step_buffer.x_pandora_share_current)
 
         for idx_env, (idx_action_type, idx_selection, idx_target) in enumerate(step_buffer.x_action.tolist()):
             # Transform the model's numeric output into an engine Action
@@ -456,10 +476,10 @@ def _worker_loop(
             # If done, put the episode's results into the queue and reset the environment
             if done:
                 episode_result_queue.put(episode_results[idx_env])
-                episode_results[idx_env] = EpisodeResult()
-                batch_env[idx_env], game_state_next = _new_env_training(
-                    batch_ascension[idx_env], pandora_share
+                batch_env[idx_env], game_state_next, pandora_start = _new_env_training(
+                    batch_ascension[idx_env], pandora_share_current
                 )
+                episode_results[idx_env] = EpisodeResult(pandora_start=pandora_start)
 
             # Overwrite current game state
             batch_game_state[idx_env] = game_state_next
@@ -495,16 +515,18 @@ def _wait_for_request(sph_request: Semaphore, x_stop: torch.Tensor) -> bool:
     return not x_stop
 
 
-def _new_env_training(ascension: int, pandora_share: float) -> tuple[GameEnv, GameState]:
+def _new_env_training(
+    ascension: int, pandora_share_current: float
+) -> tuple[GameEnv, GameState, bool]:
     """Start a training game at `ascension` from a new random seed.
 
-    With probability `pandora_share` the game starts from Pandora's Box.
+    With probability `pandora_share_current` the game starts from Pandora's Box.
 
     Parameters
     ----------
     ascension : int
         The game's ascension.
-    pandora_share : float
+    pandora_share_current : float
         The probability that the game starts from Pandora's Box.
 
     Returns
@@ -513,12 +535,17 @@ def _new_env_training(ascension: int, pandora_share: float) -> tuple[GameEnv, Ga
         The game, with the run's `NEOW` setting.
     game_state : GameState
         Its first state.
+    pandora_start : bool
+        Whether the game started from Pandora's Box.
     """
     # A share of 0 skips this draw, so the seeds stay those of a run without Pandora starts
-    if pandora_share > 0 and random.random() < pandora_share:
-        return _new_env_pandora(ascension)
+    pandora_start = pandora_share_current > 0 and random.random() < pandora_share_current
+    if pandora_start:
+        env, game_state = _new_env_pandora(ascension)
+    else:
+        env, game_state = new_env(ascension, random.randint(0, 2**31 - 1))
 
-    return new_env(ascension, random.randint(0, 2**31 - 1))
+    return env, game_state, pandora_start
 
 
 def _new_env_pandora(ascension: int) -> tuple[GameEnv, GameState]:

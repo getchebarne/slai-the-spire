@@ -10,13 +10,17 @@ import torch.multiprocessing as mp
 
 @dataclass
 class _WeightSlot:
-    """One slot the Learner publishes weights into, with their version and curriculum position."""
+    """One slot the Learner publishes weights into, with their version and curriculum position.
+
+    The share of new games that start from Pandora's Box comes with them.
+    """
 
     x_version: torch.Tensor  # () int64, in shared memory
 
     # In shared CPU memory: containers block sharing the GPU memory of the Learner's allocator
     weights: dict[str, torch.Tensor]
-    x_ascension_current: torch.Tensor  # () float64, in shared memory
+    x_ascension_current: torch.Tensor      # () float64, in shared memory
+    x_pandora_share_current: torch.Tensor  # () float64, in shared memory
 
 
 @dataclass
@@ -50,6 +54,7 @@ def allocate_buffer(weights: Mapping[str, torch.Tensor]) -> _WeightBuffer:
                     for name, x_weight in weights.items()
                 },
                 x_ascension_current=torch.tensor(0.0, dtype=torch.float64).share_memory_(),
+                x_pandora_share_current=torch.tensor(0.0, dtype=torch.float64).share_memory_(),
             )
             for _ in range(2)
         ],
@@ -62,8 +67,11 @@ def write_weights(
     weights: Mapping[str, torch.Tensor],
     version: int,
     ascension_current: float,
+    pandora_share_current: float,
 ) -> None:
     """Copy the weights into the older slot, then publish its version and curriculum position.
+
+    The share of new games that start from Pandora's Box is published with them.
 
     Parameters
     ----------
@@ -75,11 +83,14 @@ def write_weights(
         The number of updates these weights have had.
     ascension_current : float
         The curriculum position the Actor should play them at.
+    pandora_share_current : float
+        The share of new games the Actor should start from Pandora's Box.
     """
     older = min(weight_buffer.weight_slots, key=lambda ws: int(ws.x_version))
     for name, x_weight in weights.items():
         # A copy to the CPU's pageable memory returns once done.
         older.weights[name].copy_(x_weight)
     older.x_ascension_current.fill_(ascension_current)
+    older.x_pandora_share_current.fill_(pandora_share_current)
     older.x_version.fill_(version)
     weight_buffer.sph_new_version.release()

@@ -64,6 +64,7 @@ def save_checkpoint(
             "total_steps": run_state.total_steps,
             "ascension_current": run_state.ascension_current,
             "streak": run_state.streak,
+            "num_iterations_ascension_max": run_state.num_iterations_ascension_max,
         },
         f"{exp_dir}/checkpoints/iter-{iteration}.pth",
     )
@@ -111,6 +112,7 @@ def load_checkpoint(
         total_steps=ckpt["total_steps"],
         ascension_current=ckpt["ascension_current"],
         streak=ckpt["streak"],
+        num_iterations_ascension_max=ckpt["num_iterations_ascension_max"],
     )
 
     return ckpt["iteration"] + 1, run_state

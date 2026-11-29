@@ -28,6 +28,7 @@ from src.rl.algorithms.actor_critic.workers import start_workers
 from src.rl.algorithms.actor_critic.workers import step_workers
 from src.rl.algorithms.actor_critic.workers import stop_workers
 from src.rl.algorithms.actor_critic.workers import write_ascensions
+from src.rl.algorithms.actor_critic.workers import write_pandora_share_current
 from src.rl.batches import cat_states
 from src.rl.models import ActorCritic
 from src.rl.models.actor_critic import compile_hot_paths
@@ -43,7 +44,6 @@ class RolloutConfig:
     num_envs: int
     num_workers: int
     rollout_length: int
-    pandora_share: float
 
 
 @dataclass
@@ -108,8 +108,7 @@ def start_actor(
     model_config : dict[str, Any]
         The model's architecture, which the Actor process builds a model of its own from.
     rollout_config : RolloutConfig
-        The games, worker processes and steps a rollout plays, and the share of games that start
-        from Pandora's Box.
+        The games, worker processes and steps a rollout plays.
     device : torch.device
         The device the Actor process plays on.
     gamma : float
@@ -160,7 +159,11 @@ def start_actor(
 
 
 def publish(
-    actor_handle: ActorHandle, model: ActorCritic, version: int, ascension_current: float
+    actor_handle: ActorHandle,
+    model: ActorCritic,
+    version: int,
+    ascension_current: float,
+    pandora_share_current: float,
 ) -> None:
     """Make the Learner's current weights version `version`.
 
@@ -177,6 +180,8 @@ def publish(
         The weights' version: the number of updates they have had.
     ascension_current : float
         The curriculum position the Actor should play them at.
+    pandora_share_current : float
+        The share of new games the Actor should start from Pandora's Box.
     """
     if bool(actor_handle._x_stop):
         raise RuntimeError("The Actor has been stopped")
@@ -184,7 +189,13 @@ def publish(
     if not actor_handle._process.is_alive():
         raise _died(actor_handle)
     
-    write_weights(actor_handle._weight_buffer, model.state_dict(), version, ascension_current)
+    write_weights(
+        actor_handle._weight_buffer,
+        model.state_dict(),
+        version,
+        ascension_current,
+        pandora_share_current,
+    )
 
 
 def receive_rollout(actor_handle: ActorHandle) -> tuple[Delivery, float]:
@@ -314,7 +325,7 @@ def _actor_loop(
             float(weight_slot_first.x_ascension_current),
             actor_config.gamma,
             actor_config.seed,
-            actor_config.rollout_config.pandora_share,
+            float(weight_slot_first.x_pandora_share_current),
         )
         stack.callback(stop_workers, workers)
 
@@ -336,8 +347,9 @@ def _actor_loop(
             )
             model.load_state_dict(weight_slot.weights)
 
-            # Write the version's ascensions, which a game takes when it resets
+            # Write the version's ascensions and Pandora share, which a game takes when it resets
             write_ascensions(workers, float(weight_slot.x_ascension_current))
+            write_pandora_share_current(workers, float(weight_slot.x_pandora_share_current))
 
             # Collect the rollout using the version's weights
             t_collect = time.perf_counter()

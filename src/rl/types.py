@@ -384,6 +384,7 @@ class Rollout:
 class RunState:
     """What a checkpoint resumes besides the weights, the optimizer and the iteration."""
 
-    total_steps: int          # Steps played so far, every rank's games counted
-    ascension_current: float  # The soft-curriculum position
-    streak: int               # The consecutive passes at ascension_current so far
+    total_steps: int                   # Steps played so far, every rank's games counted
+    ascension_current: float           # The soft-curriculum position
+    streak: int                        # The consecutive passes at ascension_current so far
+    num_iterations_ascension_max: int  # The iterations ended at ascension_max in a row so far

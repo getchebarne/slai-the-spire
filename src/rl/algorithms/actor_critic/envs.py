@@ -44,6 +44,9 @@ class EpisodeResult:
     heart_damage: float = 0
     heart_reached: bool = False  # Reached the Heart's Room
 
+    # Started from Neow's swap onto Pandora's Box: set by the training worker as the game starts
+    pandora_start: bool = False
+
 
 def new_env(ascension: int, seed: int) -> tuple[GameEnv, GameState]:
     """Start a game at `ascension` from `seed`.
