@@ -303,7 +303,7 @@ def action_masked(game_state: slai.GameState, action: slai.Action) -> bool:
     """Return whether the masks remove `action`, an engine-legal action the policy never needs.
 
     The encoder's masks, the scripted fold and the Potion `usable` column all read this one check,
-    so a new mask also changes that model input. The Card dedup is the encoder's own.
+    so a new mask also changes that model input. The Card and Potion dedup is the encoder's own.
 
     Parameters
     ----------

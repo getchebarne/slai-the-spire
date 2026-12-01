@@ -205,7 +205,7 @@ class Tokens[TFeatures]:
     x_collection_kind: torch.Tensor  # (N_tok, len(CollectionKind)) uint8, multi-hot
     x_entity_kind: torch.Tensor      # (N_tok,) int16
 
-    # Whether the token is selectable under the `ActionType`, deduped by Card identity
+    # Whether the token is selectable under the `ActionType`, deduped by Card or Potion identity
     x_legal_selection: torch.Tensor  # (N_tok,) long, a bit per `ActionType`
 
     # Whether the token is targetable by the `ActionType` (`CardPlay` / `PotionUse`)
