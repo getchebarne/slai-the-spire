@@ -176,7 +176,7 @@ _COLLECTION_KINDS_RELIC = (
 )
 
 # The Potion collection kinds in window order; every source is engine-bounded
-_COLLECTION_KINDS_POTION = (
+COLLECTION_KINDS_POTION = (
     CollectionKind.POTION_OWNED,
     CollectionKind.POTION_REWARD,
     CollectionKind.POTION_SHOP,
@@ -187,7 +187,7 @@ _COLLECTION_KINDS_POTION = (
 COLLECTION_KINDS_OF_ENTITY_KIND: dict[EntityKind, tuple[CollectionKind, ...]] = {
     EntityKind.CARD: COLLECTION_KINDS_CARD,
     EntityKind.RELIC: _COLLECTION_KINDS_RELIC,
-    EntityKind.POTION: _COLLECTION_KINDS_POTION,
+    EntityKind.POTION: COLLECTION_KINDS_POTION,
     EntityKind.MONSTER: (CollectionKind.MONSTERS,),
     EntityKind.EVENT_OPTION: (CollectionKind.EVENT_OPTIONS,),
     EntityKind.CHARACTER: (CollectionKind.CHARACTER,),

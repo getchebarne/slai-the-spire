@@ -6,8 +6,10 @@ import numpy as np
 import slai
 import torch
 from slai import Card
+from slai import Potion
 
 from src.rl.constants import COLLECTION_KINDS_CARD
+from src.rl.constants import COLLECTION_KINDS_POTION
 from src.rl.constants import NUM_ACTION_TYPES
 from src.rl.encoding.focus import derive_focus
 from src.rl.types import CollectionKind
@@ -17,6 +19,9 @@ from src.rl.utils import action_masked
 
 # Action types already warned about dropped selections — truncation is never silent
 _WARNED_DROPPED: set[int] = set()
+
+# The Card and Potion collection kinds: their identical Entities are one selection
+_COLLECTION_KINDS_DEDUP = (*COLLECTION_KINDS_CARD, *COLLECTION_KINDS_POTION)
 
 
 def encode_batch_masks_into(
@@ -42,8 +47,8 @@ def encode_batch_masks_into(
     batch_tokens : list[list[Token]]
         Each state's tokens, as (collection kinds, Entity) in window order, one per Entity.
     np_legal_selection : np.ndarray
-        (N,) int64. The selectable tokens, a bit per action type, deduped by Card identity among
-        the tokens held by the same collections, written in place.
+        (N,) int64. The selectable tokens, a bit per action type, deduped by Card or Potion
+        identity among the tokens held by the same collections, written in place.
     np_legal_target : np.ndarray
         (N,) int64. The legal Monster targets, a bit per action type, written in place.
     np_needs_target : np.ndarray
@@ -105,9 +110,9 @@ def encode_batch_masks_into(
                 f"{[(int(a.action_type), list(a.ids)) for a in batch_legal_actions[idx_state]]}"
             )
 
-        # Keep the first legal copy of each Card identity per action type and collection kinds
+        # Keep the first legal copy of each identity per action type and collection kinds
         for action_type, collection_kinds in legal_collection_kinds:
-            if collection_kinds[0] not in COLLECTION_KINDS_CARD:
+            if collection_kinds[0] not in _COLLECTION_KINDS_DEDUP:
                 continue
 
             rows = [
@@ -124,9 +129,9 @@ def encode_batch_masks_into(
 
             seen_tokens = set()
             for row in rows:
-                identity = cast(Card, tokens[row - row_start][1]).identity_hash
+                identity = cast(Card | Potion, tokens[row - row_start][1]).identity_hash
                 if identity in seen_tokens:
-                    # An identical Card is already selectable for this `ActionType`
+                    # An identical Card or Potion is already selectable for this `ActionType`
                     np_legal_selection[row] &= ~(1 << action_type)
                 else:
                     seen_tokens.add(identity)
