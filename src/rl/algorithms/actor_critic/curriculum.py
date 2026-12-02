@@ -1,7 +1,8 @@
 """The soft ascension curriculum.
 
 Games play at the levels around a position ascension_current, which advances on the eval
-battery's wins at those same levels.
+battery's wins at those same levels. Once it reaches ascension_max, the share of training games
+that start from Pandora's Box falls to 0.
 """
 
 import math
@@ -12,13 +13,19 @@ from src.rl.types import RunState
 
 @dataclass
 class AscensionCurriculum:
-    """Where ascension_current starts, where it stops, and what it takes to advance it."""
+    """Where ascension_current starts, where it stops, and what it takes to advance it.
+
+    Once it stops, the share of training games that start from Pandora's Box falls from
+    pandora_share to 0 over num_iterations_pandora_taper iterations.
+    """
 
     ascension_start: float
     ascension_max: int
     promote_win_rate: float
     promote_streak: int
     curriculum_step: float
+    pandora_share: float
+    num_iterations_pandora_taper: int
 
 
 def ascensions(ascension_current: float, num_envs: int) -> list[int]:
@@ -83,3 +90,44 @@ def step_curriculum(
         run_state.ascension_current + curriculum.curriculum_step, float(curriculum.ascension_max)
     )
     run_state.streak = 0
+
+
+def get_pandora_share_current(run_state: RunState, curriculum: AscensionCurriculum) -> float:
+    """Return the share of training games that start from Pandora's Box.
+
+    It falls linearly from pandora_share to exactly 0 over the first num_iterations_pandora_taper
+    iterations in a row at ascension_max, and stays 0 while ascension_current stays there.
+
+    Parameters
+    ----------
+    run_state : RunState
+        The run's progress: its iterations at ascension_max in a row so far.
+    curriculum : AscensionCurriculum
+        The share before the taper and the taper's length.
+
+    Returns
+    -------
+    float
+        The share, between pandora_share and 0.
+    """
+    return curriculum.pandora_share * max(
+        0.0, 1.0 - run_state.num_iterations_ascension_max / curriculum.num_iterations_pandora_taper
+    )
+
+
+def step_pandora_taper(run_state: RunState, curriculum: AscensionCurriculum) -> None:
+    """Count the iterations in a row that end with ascension_current at its max.
+
+    An iteration that ends below the max sets the count, and the Pandora taper with it, back to 0.
+
+    Parameters
+    ----------
+    run_state : RunState
+        The run's progress; its num_iterations_ascension_max is updated in place.
+    curriculum : AscensionCurriculum
+        The highest level.
+    """
+    if run_state.ascension_current < curriculum.ascension_max:
+        run_state.num_iterations_ascension_max = 0
+    else:
+        run_state.num_iterations_ascension_max += 1

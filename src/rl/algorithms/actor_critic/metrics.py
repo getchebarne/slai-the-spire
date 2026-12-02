@@ -48,6 +48,7 @@ class MetricKey(StrEnum):
     OFFPOLICY_IS_WEIGHT_MEAN = "offpolicy/is_weight_mean"
     OFFPOLICY_IS_WEIGHT_TRUNCATED = "offpolicy/is_weight_truncated"
     OFFPOLICY_KL_BEHAVIOR_PROX = "offpolicy/kl_behavior_prox"
+    PANDORA_SHARE = "pandora_share"
     PIPELINE_ACTOR_WAIT = "pipeline/actor_wait"
     PIPELINE_LEARNER_WAIT = "pipeline/learner_wait"
     PIPELINE_SAMPLES_PER_S = "pipeline/samples_per_s"
@@ -76,6 +77,7 @@ def log_iteration(
     writer: SummaryWriter,
     iteration: int,
     run_state: RunState,
+    pandora_share_current: float,
     metrics: dict[str, float],
     lr: float,
     episode_results: list[EpisodeResult],
@@ -87,6 +89,8 @@ def log_iteration(
 ) -> None:
     """Write an iteration's metrics of each kind under train/ and print its line.
 
+    Its episodes' behavioral metrics are also split by start: keys end in _pandora or _normal.
+
     Parameters
     ----------
     writer : SummaryWriter
@@ -95,6 +99,8 @@ def log_iteration(
         The iteration.
     run_state : RunState
         The run's progress after the iteration.
+    pandora_share_current : float
+        The share of training games that start from Pandora's Box after the iteration.
     metrics : dict[str, float]
         The update's metrics, keyed by `MetricKey`.
     lr : float
@@ -116,10 +122,12 @@ def log_iteration(
     _log_behavior(
         writer, iteration, _MetricPrefix.TRAIN, episode_results, run_state.ascension_current
     )
+    _log_starts(writer, iteration, episode_results)
     _log_misc(
         writer,
         iteration,
         run_state.total_steps,
+        pandora_share_current,
         delivery,
         seconds_update,
         seconds_wait_learner,
@@ -220,10 +228,42 @@ def _log_behavior(
     return metrics
 
 
+def _log_starts(
+    writer: SummaryWriter, iteration: int, episode_results: list[EpisodeResult]
+) -> None:
+    """Write the training episodes' behavioral metrics for each kind of start under train/.
+
+    Each key ends in the kind of start, as return_avg_<stream> ends in its stream: _pandora for
+    the Pandora starts, _normal for the others. A kind without a finished episode is skipped.
+
+    Parameters
+    ----------
+    writer : SummaryWriter
+        Rank 0's writer.
+    iteration : int
+        The iteration.
+    episode_results : list[EpisodeResult]
+        The episodes the iteration's rollouts finished, every rank's, possibly none.
+    """
+    for start_kind, pandora_start in (("pandora", True), ("normal", False)):
+        episode_results_start_kind = [
+            episode for episode in episode_results if episode.pandora_start == pandora_start
+        ]
+        if episode_results_start_kind:
+            metrics = _aggregate_episode_results(episode_results_start_kind)
+            _write_metrics(
+                writer,
+                iteration,
+                _MetricPrefix.TRAIN,
+                {f"{key}_{start_kind}": value for key, value in metrics.items()},
+            )
+
+
 def _log_misc(
     writer: SummaryWriter,
     iteration: int,
     total_steps: int,
+    pandora_share_current: float,
     delivery: Delivery,
     seconds_update: float,
     seconds_wait_learner: float,
@@ -240,6 +280,8 @@ def _log_misc(
         The iteration.
     total_steps : int
         The steps trained on so far, every rank's counted.
+    pandora_share_current : float
+        The share of training games that start from Pandora's Box after the iteration.
     delivery : Delivery
         The iteration's rollout, with the Actor's timings and memory peak.
     seconds_update : float
@@ -253,6 +295,7 @@ def _log_misc(
     """
     metrics: dict[str, float] = {
         MetricKey.STEPS_TOTAL: total_steps,
+        MetricKey.PANDORA_SHARE: pandora_share_current,
         MetricKey.TIME_ROLLOUT: delivery.seconds_collect,
         MetricKey.TIME_UPDATE: seconds_update,
         MetricKey.PIPELINE_ACTOR_WAIT: delivery.seconds_wait_actor,

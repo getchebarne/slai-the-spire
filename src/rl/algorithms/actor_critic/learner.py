@@ -17,7 +17,9 @@ from src.rl.algorithms.actor_critic.checkpoint import experiment_dir
 from src.rl.algorithms.actor_critic.checkpoint import load_checkpoint
 from src.rl.algorithms.actor_critic.checkpoint import save_checkpoint
 from src.rl.algorithms.actor_critic.curriculum import AscensionCurriculum
+from src.rl.algorithms.actor_critic.curriculum import get_pandora_share_current
 from src.rl.algorithms.actor_critic.curriculum import step_curriculum
+from src.rl.algorithms.actor_critic.curriculum import step_pandora_taper
 from src.rl.algorithms.actor_critic.distributed import RankInfo
 from src.rl.algorithms.actor_critic.evals import Evaluator
 from src.rl.algorithms.actor_critic.evals import poll_eval
@@ -87,18 +89,20 @@ def train(
     gamma : float
         The rewards' discount, in the update and in every episode's discounted returns.
     curriculum : AscensionCurriculum
-        Where the curriculum position starts and stops, and what it takes to advance it.
+        Where the curriculum position starts and stops, what it takes to advance it, and the
+        share of Pandora starts that falls to 0 once it stops.
     ppo_config : PPOConfig
         The PPO update's settings.
     rollout_config : RolloutConfig
-        The Actor's number of games, of workers and of steps per rollout, and the share of games
-        that start from Pandora's Box.
+        The Actor's number of games, of workers and of steps per rollout.
     rank_info : RankInfo
         This process's rank, the number of ranks and its device.
     stop : threading.Event
         Once set on any rank, every rank stops at the end of the iteration, after rank 0 saves
         a checkpoint.
     """
+    if curriculum.num_iterations_pandora_taper <= 0:
+        raise ValueError("`num_iterations_pandora_taper` must be positive")
 
     # Set seeds
     set_rng_seeds(seed)
@@ -110,7 +114,12 @@ def train(
     # Load checkpoint
     iteration_start, run_state = load_checkpoint(exp_name, model, optimizer)
     if run_state is None:
-        run_state = RunState(total_steps=0, ascension_current=curriculum.ascension_start, streak=0)
+        run_state = RunState(
+            total_steps=0,
+            ascension_current=curriculum.ascension_start,
+            streak=0,
+            num_iterations_ascension_max=0,
+        )
 
     # Offset the seeds per resume and rank; rank 0 of a fresh run keeps the single-GPU seeds
     if iteration_start > 0 or rank_info.rank > 0:
@@ -153,7 +162,13 @@ def train(
         stack.callback(stop_actor, actor_handle)
 
         # The weights the Actor plays: the Learner publishes them, the Actor reads them
-        publish(actor_handle, model, iteration_start, run_state.ascension_current)
+        publish(
+            actor_handle,
+            model,
+            iteration_start,
+            run_state.ascension_current,
+            get_pandora_share_current(run_state, curriculum),
+        )
 
         # Compile Learner's model (on GPU only): the Actor compiles its own
         compile_hot_paths(model)
@@ -206,8 +221,18 @@ def train(
                 run_state.ascension_current, rank_info.device
             )
 
+            # Taper the Pandora starts at the curriculum's top, the same count on every rank
+            step_pandora_taper(run_state, curriculum)
+            pandora_share_current = get_pandora_share_current(run_state, curriculum)
+
             # Publish the updated weights to the Actor
-            publish(actor_handle, model, iteration + 1, run_state.ascension_current)
+            publish(
+                actor_handle,
+                model,
+                iteration + 1,
+                run_state.ascension_current,
+                pandora_share_current,
+            )
 
             # Rank 0: submit an eval battery when one is due
             if evaluator is not None and iteration % cadence_config.eval_every == 0:
@@ -226,6 +251,7 @@ def train(
                         writer,
                         iteration,
                         run_state,
+                        pandora_share_current,
                         metrics,
                         optimizer.param_groups[0]["lr"],
                         episode_results,
