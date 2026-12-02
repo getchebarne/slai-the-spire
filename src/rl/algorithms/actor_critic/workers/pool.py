@@ -27,6 +27,7 @@ from src.rl.batches import iter_tensors
 from src.rl.batches import map_tensors
 from src.rl.batches import read_states
 from src.rl.batches import to_device
+from src.rl.constants import NEOW_MINI_SHARE
 from src.rl.encoding import encode_states_into
 from src.rl.reward import RewardStream
 from src.rl.scripted import step_scripted
@@ -498,7 +499,8 @@ def _wait_for_request(sph_request: Semaphore, x_stop: torch.Tensor) -> bool:
 def _new_env_training(ascension: int, pandora_share: float) -> tuple[GameEnv, GameState]:
     """Start a training game at `ascension` from a new random seed.
 
-    With probability `pandora_share` the game starts from Pandora's Box.
+    With probability `pandora_share` the game starts from Pandora's Box. Otherwise, with
+    probability `NEOW_MINI_SHARE`, Neow offers its two blessings instead of four.
 
     Parameters
     ----------
@@ -518,7 +520,9 @@ def _new_env_training(ascension: int, pandora_share: float) -> tuple[GameEnv, Ga
     if pandora_share > 0 and random.random() < pandora_share:
         return _new_env_pandora(ascension)
 
-    return new_env(ascension, random.randint(0, 2**31 - 1))
+    neow_mini = random.random() < NEOW_MINI_SHARE
+
+    return new_env(ascension, random.randint(0, 2**31 - 1), neow_mini)
 
 
 def _new_env_pandora(ascension: int) -> tuple[GameEnv, GameState]:
@@ -541,7 +545,7 @@ def _new_env_pandora(ascension: int) -> tuple[GameEnv, GameState]:
         Strike and Defend transformed.
     """
     while True:
-        env, game_state = new_env(ascension, random.randint(0, 2**31 - 1))
+        env, game_state = new_env(ascension, random.randint(0, 2**31 - 1), neow_mini=False)
 
         # Neow's boss Relic swap: the option that loses a Relic and grants a random one
         options = (

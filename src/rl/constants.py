@@ -18,6 +18,9 @@ ASCENSION_LEVEL = _slai.MAX_ASCENSION
 # Start runs with Neow's blessing (choice states + bonuses)
 NEOW = True
 
+# Share of the training games not started from Pandora's Box whose Neow offers two blessings
+NEOW_MINI_SHARE = 0.5
+
 # Every Monster template across every ascension, for the catalog folds below
 MONSTER_TEMPLATES = [
     template

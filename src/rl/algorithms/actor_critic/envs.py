@@ -45,7 +45,7 @@ class EpisodeResult:
     heart_reached: bool = False  # Reached the Heart's Room
 
 
-def new_env(ascension: int, seed: int) -> tuple[GameEnv, GameState]:
+def new_env(ascension: int, seed: int, neow_mini: bool) -> tuple[GameEnv, GameState]:
     """Start a game at `ascension` from `seed`.
 
     Parameters
@@ -54,6 +54,8 @@ def new_env(ascension: int, seed: int) -> tuple[GameEnv, GameState]:
         The game's ascension.
     seed : int
         The game's seed.
+    neow_mini : bool
+        Whether Neow offers its two blessings instead of four.
 
     Returns
     -------
@@ -62,7 +64,7 @@ def new_env(ascension: int, seed: int) -> tuple[GameEnv, GameState]:
     game_state : GameState
         Its first state.
     """
-    env = GameEnv(ascension=ascension, neow=NEOW)
+    env = GameEnv(ascension=ascension, neow=NEOW, neow_mini=neow_mini)
 
     return env, env.reset(seed=seed)
 
