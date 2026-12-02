@@ -1,6 +1,6 @@
 """Every hit of the walks and projections, landed on block and HP in the engine's order.
 
-Hits land one at a time and past a kill, and nothing a hit sets off is queued.
+Hits land one at a time and past a kill. What a hit sets off is its caller's to land.
 """
 
 from collections.abc import Sequence
