@@ -70,6 +70,22 @@ type Token = tuple[tuple[CollectionKind, ...], Entity]
 # A hand Card's (HP lost, lethal) against each Monster slot, None where it shows that slot no hit
 type Outgoing = tuple[tuple[int, bool] | None, ...]
 
+
+@dataclass
+class Incoming:
+    """What ending the Character's turn now would cost it, overall and per Monster.
+
+    Both per-Monster dicts hold every Monster, by id.
+    """
+
+    damage: int  # What lands on block and HP
+    health_lost: int
+    is_lethal: bool
+    health_at_monsters: int  # The HP left when the Monsters' moves start, the revives' included
+    damage_of_monster: dict[int, int]
+    health_lost_of_monster: dict[int, int]
+
+
 # The record key of a Card, of a Relic and of a Potion: everything its token's row reads
 type RecordKeyCard = tuple[
     int, int, int | None, int | None, int | None, PlaySource | None, Outgoing | None

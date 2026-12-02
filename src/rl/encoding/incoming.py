@@ -2,10 +2,10 @@
 
 Walks what the engine runs from the turn end to the last Monster's move, on the state as it stands:
 block gained at the turn end, Cards that play themselves, Poison ticks and the deaths they set off
-ahead of the moves, and each hit through the rules that change what it costs.
+ahead of the moves, each hit through the rules that change what it costs, and the HP a move takes
+off its Monster.
 """
 
-from dataclasses import dataclass
 from typing import cast
 
 from slai import BURN_DAMAGE
@@ -14,10 +14,13 @@ from slai import DECAY_DAMAGE
 from slai import EXPLOSIVE_DAMAGE
 from slai import ORICHALCUM_BLOCK
 from slai import AmountRelative
+from slai import CandidatePool
 from slai import Card
 from slai import CardName
 from slai import CardPile
+from slai import DeltaSign
 from slai import EffectCardDiscoverSelect
+from slai import EffectDamagePhysical
 from slai import EffectHealthDelta
 from slai import GameState
 from slai import Intent
@@ -26,34 +29,24 @@ from slai import Monster
 from slai import MonsterName
 from slai import Potion
 from slai import PotionName
+from slai import ReadAt
 from slai import Relic
 from slai import RelicName
+from slai import Rounding
 
+from src.rl.constants import MONSTER_TEMPLATES
 from src.rl.encoding.damage import Combatant
 from src.rl.encoding.damage import deal_damage
 from src.rl.encoding.damage import get_poison_tick
 from src.rl.encoding.damage import get_stacks_of_modifier_kind
 from src.rl.encoding.damage import lose_health
 from src.rl.encoding.damage import make_combatant
+from src.rl.encoding.monster import get_move_effects_shown
 from src.rl.tokens import get_character
 from src.rl.tokens import get_entities
 from src.rl.tokens import get_monster_entities
 from src.rl.types import EntityKind
-
-
-@dataclass
-class Incoming:
-    """What ending the Character's turn now would cost it, overall and per Monster.
-
-    Both per-Monster dicts hold every Monster, by id.
-    """
-
-    damage: int  # What lands on block and HP
-    health_lost: int
-    is_lethal: bool
-    health_at_monsters: int  # The HP left when the Monsters' moves start, the revives' included
-    damage_of_monster: dict[int, int]
-    health_lost_of_monster: dict[int, int]
+from src.rl.types import Incoming
 
 
 def _resolve_deaths(
@@ -123,11 +116,12 @@ def _resolve_deaths(
 def _walk_monster_move(
     combatant_char: Combatant,
     monster: Monster,
+    ascension: int,
     stacks_of_modifier_kind_monster: dict[ModifierKind, int],
     combatant_monster: Combatant,
     thorns_char: int,
 ) -> None:
-    """Walk the Monster's move.
+    """Walk the Monster's move: its hits, then the HP the move takes off its Monster.
 
     Parameters
     ----------
@@ -135,6 +129,8 @@ def _walk_monster_move(
         The Character's side of the walk, moved along in place.
     monster : Monster
         The Monster, with its intent visible.
+    ascension : int
+        The game's ascension, which picks the Monster's movesets.
     stacks_of_modifier_kind_monster : dict[ModifierKind, int]
         The Monster's Modifiers: each kind's stacks.
     combatant_monster : Combatant
@@ -169,6 +165,23 @@ def _walk_monster_move(
 
         deal_damage(combatant_char, hit, EntityKind.MONSTER)
         deal_damage(combatant_monster, thorns_char, None)
+
+    # Behind its hits, the HP its move takes off it, where its intent leaves one move
+    effects_sure, effects_possible = get_move_effects_shown(monster, ascension)
+    if not effects_possible:
+        for effect in effects_sure:
+            # A share of its max HP, rounded down; dead mid-move, it loses nothing more
+            if (
+                isinstance(effect, EffectHealthDelta)
+                and effect.sign == DeltaSign.Loss
+                and combatant_monster.health > 0
+            ):
+                amount = cast(AmountRelative, effect.amount)
+                lose_health(
+                    combatant_monster,
+                    monster.health_max * amount.numerator // amount.denominator,
+                    EntityKind.MONSTER,
+                )
 
     # Explosive's last stack blows up behind the move, with no source, and takes the Monster along
     if stacks_of_modifier_kind_monster.get(ModifierKind.Explosive, 0) == 1:
@@ -305,6 +318,7 @@ def project_incoming(game_state: GameState) -> Incoming | None:
         _walk_monster_move(
             combatant_char,
             monster,
+            game_state.ascension,
             stacks_of_monster[monster.id],
             combatant_of_monster[monster.id],
             thorns_char,
@@ -326,3 +340,61 @@ def project_incoming(game_state: GameState) -> Incoming | None:
         damage_of_monster=damage_of_monster,
         health_lost_of_monster=health_lost_of_monster,
     )
+
+
+def _check_moves() -> None:
+    """Check that the catalog's moves that take HP off their Monster are what the walk reads.
+
+    Such a loss is a share of the Monster's own max HP now, rounded down, behind the move's attack,
+    if it has one, and no other move of the Monster holds the same Effects in another order or
+    number.
+    """
+    for template in MONSTER_TEMPLATES:
+        moves = [move for moveset in template.movesets for move in moveset]
+        for move in moves:
+            for idx_effect, effect in enumerate(move.effects):
+                if not isinstance(effect, EffectHealthDelta) or effect.sign != DeltaSign.Loss:
+                    continue
+
+                # It lands on the move's own Monster, as a share of its max HP now, rounded down
+                target, amount = effect.target, effect.amount
+                if not (
+                    target is not None
+                    and target.candidate_pool == CandidatePool.Source
+                    and not target.filters
+                    and isinstance(amount, AmountRelative)
+                    and amount.rounding == Rounding.Truncate
+                    and amount.read_at == ReadAt.Now
+                ):
+                    raise RuntimeError(
+                        f"{template.name}'s {move.name} takes HP off in a way the walk does not "
+                        "read: not a share of its own Monster's max HP now, rounded down"
+                    )
+
+                # It stands behind the move's attack, if it has one
+                idx_attacks = [
+                    idx_effect_other
+                    for idx_effect_other, effect_other in enumerate(move.effects)
+                    if isinstance(effect_other, EffectDamagePhysical)
+                ]
+                if len(idx_attacks) > 1 or any(
+                    idx_attack > idx_effect for idx_attack in idx_attacks
+                ):
+                    raise RuntimeError(
+                        f"{template.name}'s {move.name} takes HP off its Monster with an attack "
+                        "behind the loss, or two attacks: the walk lands the loss behind the hits"
+                    )
+
+                # No other move of the Monster holds the same Effects in another order or number
+                if any(
+                    move_other.effects != move.effects
+                    and set(move_other.effects) == set(move.effects)
+                    for move_other in moves
+                ):
+                    raise RuntimeError(
+                        f"{template.name} holds another move with {move.name}'s Effects in "
+                        "another order or number: the walk reads a shown move's Effects as a set"
+                    )
+
+
+_check_moves()

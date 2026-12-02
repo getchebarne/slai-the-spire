@@ -24,7 +24,6 @@ from src.rl.constants import SCALE_HEALTH
 from src.rl.encoding.damage import get_poison_tick
 from src.rl.encoding.damage import get_stacks_of_modifier_kind
 from src.rl.encoding.damage import make_combatant
-from src.rl.encoding.incoming import Incoming
 from src.rl.encoding.layout import make_channel_allocator
 from src.rl.encoding.scalars import encode_piecewise_into
 from src.rl.encoding.scalars import get_linear_norm
@@ -33,6 +32,7 @@ from src.rl.encoding.shared import encode_shared_health_block_into
 from src.rl.encoding.shared import encode_shared_outgoing_into
 from src.rl.encoding.shared import encode_shared_stasis_slot_into
 from src.rl.types import EntityKind
+from src.rl.types import Incoming
 
 
 _IDX_OF_MONSTER_NAME = {name: int(name) for name in MonsterName.members()}
@@ -399,6 +399,12 @@ _MOVESETS = {
     for ascension in range(ASCENSION_LEVEL + 1)
 }
 
+# The Effects of the moves an intent shows, by Monster name, moveset, shown moves and ascension
+_MOVE_EFFECTS_SHOWN_CACHE: dict[
+    tuple[MonsterName, int | None, tuple[int, ...], int],
+    tuple[tuple[Effect, ...], tuple[Effect, ...]],
+] = {}
+
 
 def _get_moves(monster: Monster, ascension: int, idx_move: int) -> list[MonsterMoveTemplate]:
     """Return what the move at an index of the Monster's moveset can be.
@@ -472,8 +478,13 @@ def get_move_effects(monster: Monster, ascension: int, idx_moves: Iterable[int])
     ]
 
 
-def get_move_effects_shown(monster: Monster, ascension: int) -> tuple[list[Effect], list[Effect]]:
+def get_move_effects_shown(
+    monster: Monster, ascension: int
+) -> tuple[tuple[Effect, ...], tuple[Effect, ...]]:
     """Return the Effects of the moves the Monster's intent shows.
+
+    Cached by all it reads: the Monster's name, moveset and shown moves, and the ascension. The
+    tuples are shared between calls.
 
     Parameters
     ----------
@@ -484,24 +495,30 @@ def get_move_effects_shown(monster: Monster, ascension: int) -> tuple[list[Effec
 
     Returns
     -------
-    effects_sure : list[Effect]
+    effects_sure : tuple[Effect, ...]
         The Effects every such move has.
-    effects_possible : list[Effect]
+    effects_possible : tuple[Effect, ...]
         The Effects only some of them have.
     """
+    key = (monster.name, monster.moveset, tuple(monster.moves_shown), ascension)
+    effects_shown = _MOVE_EFFECTS_SHOWN_CACHE.get(key)
+    if effects_shown is not None:
+        return effects_shown
+
     moves = [
         move
         for idx_move in monster.moves_shown
         for move in _get_moves(monster, ascension, idx_move)
     ]
     if not moves:
-        return [], []
+        return (), ()
 
-    effects_sure = [
+    effects_sure = tuple(
         effect for effect in moves[0].effects if all(effect in move.effects for move in moves)
-    ]
-    effects_possible = [
+    )
+    effects_possible = tuple(
         effect for move in moves for effect in move.effects if effect not in effects_sure
-    ]
+    )
+    _MOVE_EFFECTS_SHOWN_CACHE[key] = effects_sure, effects_possible
 
     return effects_sure, effects_possible

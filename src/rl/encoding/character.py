@@ -21,7 +21,6 @@ from src.rl.constants import INTENT_DAMAGE_TOTAL_MAX
 from src.rl.constants import MAX_SIZE_CARD_PILE_DECK
 from src.rl.constants import SCALE_GOLD
 from src.rl.constants import SCALE_HEALTH
-from src.rl.encoding.incoming import Incoming
 from src.rl.encoding.layout import make_channel_allocator
 from src.rl.encoding.scalars import encode_piecewise_into
 from src.rl.encoding.scalars import get_linear_norm
@@ -31,6 +30,7 @@ from src.rl.encoding.shared import encode_shared_health_block_into
 from src.rl.tokens import get_character
 from src.rl.tokens import get_entities
 from src.rl.tokens import relic_held
+from src.rl.types import Incoming
 
 
 # Widest catalog turn (damage x instances), Vulnerable-scaled; Strength ramps clamp
