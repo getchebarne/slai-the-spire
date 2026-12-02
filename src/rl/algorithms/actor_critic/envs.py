@@ -26,7 +26,7 @@ class EpisodeResult:
     """An episode's tally, zeroed by default; step_env fills the fields it settles at its end."""
 
     length: int = 0         # Policy steps: step_scripted folds its scripted actions into one step
-    num_discounts: int = 0  # Discounts taken: each step's k in γ^k (step_scripted)
+    num_discounts: int = 0  # Discounts taken: each step's k in γ^k (step_env)
     won: bool = False       # Beat the Heart (reward.game_won)
     floor: int = 0          # GameState.floor at the end, 0..56
     act: int = 0            # The last act reached
@@ -97,7 +97,10 @@ def step_env(
     done : bool
         Whether the episode ended, terminated or truncated.
     """
-    game_state_next, terminated, num_discounts, softlocked = step_scripted(env, action)
+    game_state_next, terminated, softlocked = step_scripted(env, action)
+
+    # The step's discounts: how many of the Character's turns ended in it
+    num_discounts = game_state_next.this_run_turn_ends - game_state.this_run_turn_ends
 
     # A game at the step limit or softlocked ends there, truncated, as a death
     truncated = softlocked or (not terminated and episode_result.length + 1 >= _MAX_STEPS_EPISODE)

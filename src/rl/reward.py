@@ -127,7 +127,7 @@ def compute_reward(
         Whether the episode ended this step: the game ended, or the step cut it, at the episode
         step limit or softlocked.
     discount : float
-        The step's discount, γ^k: γ is the trainer's discount, k comes from `step_scripted`.
+        The step's discount, γ^k: γ is the trainer's discount, k comes from `step_env`.
     action : slai.Action
         The step's action, for the gold spent at a Shop.
 

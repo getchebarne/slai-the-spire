@@ -20,19 +20,6 @@ from src.rl.utils import curse_useful
 # Most scripted actions per policy step: a game that takes them all and still runs is softlocked
 _ACTIONS_SCRIPTED_MAX = 32
 
-# A Reward's takes move no game time, so they cost no discount; every other action costs one
-_ACTION_TYPES_REWARD_TAKE = frozenset(
-    {
-        ActionType.RewardSingingBowl,
-        ActionType.RewardTakeCard,
-        ActionType.RewardTakeGold,
-        ActionType.RewardTakeGoldStolen,
-        ActionType.RewardTakePotion,
-        ActionType.RewardTakeRelic,
-        ActionType.RewardTakeSapphireKey,
-    }
-)
-
 # The Events whose first option runs for the policy, with the Relic that leaves it to the policy
 _EVENTS_OPTION_FIRST_SCRIPTED: dict[EventName, RelicName | None] = {
     EventName.GoldenIdol: RelicName.Ectoplasm,
@@ -195,10 +182,10 @@ def _action_scripted(game_state: GameState, actions: list[Action]) -> Action | N
     return None
 
 
-def step_scripted(env: GameEnv, action: Action) -> tuple[GameState, bool, int, bool]:
+def step_scripted(env: GameEnv, action: Action) -> tuple[GameState, bool, bool]:
     """Run `env.step(action)`, then the scripted actions until the policy has a choice.
 
-    All of them run inside this one policy step, whose discount counts them. A game that takes
+    All of them run inside this one policy step. A game that takes
     `_ACTIONS_SCRIPTED_MAX` of them and still runs is softlocked: the policy has had no choice
     for that long.
 
@@ -215,13 +202,10 @@ def step_scripted(env: GameEnv, action: Action) -> tuple[GameState, bool, int, b
         The state after the last action taken.
     terminated : bool
         Whether the game ended.
-    num_discounts : int
-        The actions taken, Reward takes aside: k in the step's discount, γ^k.
     softlocked : bool
         Whether the game is softlocked.
     """
     game_state, terminated = env.step(action)
-    num_discounts = int(action.action_type not in _ACTION_TYPES_REWARD_TAKE)
     softlocked = False
 
     for _ in range(_ACTIONS_SCRIPTED_MAX):
@@ -233,9 +217,8 @@ def step_scripted(env: GameEnv, action: Action) -> tuple[GameState, bool, int, b
             break
         
         game_state, terminated = env.step(action_scripted)
-        num_discounts += action_scripted.action_type not in _ACTION_TYPES_REWARD_TAKE
     else:
         # Every scripted action allowed was taken
         softlocked = not terminated
 
-    return game_state, terminated, num_discounts, softlocked
+    return game_state, terminated, softlocked
