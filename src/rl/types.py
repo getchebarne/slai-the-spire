@@ -67,7 +67,7 @@ type Entity = Card | Relic | Potion | Monster | EventOption | Character | Room
 # The collection kinds of the collections holding an Entity, in window order, then the Entity
 type Token = tuple[tuple[CollectionKind, ...], Entity]
 
-# A hand Card's (HP lost, lethal) against each Monster slot, None where it shows that slot no hit
+# A hand Card's (HP lost, lethal) per Monster slot, None where it shows no hit and sets nothing off
 type Outgoing = tuple[tuple[int, bool] | None, ...]
 
 # The record key of a Card, of a Relic and of a Potion: everything its token's row reads
