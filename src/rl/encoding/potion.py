@@ -7,6 +7,7 @@ from slai import PotionName
 from slai import PotionRarity
 
 from src.rl.encoding.damage import deal_damage
+from src.rl.encoding.damage import get_outgoing_slot
 from src.rl.encoding.damage import get_stacks_of_modifier_kind
 from src.rl.encoding.damage import make_combatant
 from src.rl.encoding.damage import reaches_monster
@@ -91,8 +92,10 @@ def encode_potion_into(
     if outgoing is not None:
         for slot, outgoing_slot in enumerate(outgoing):
             if outgoing_slot is not None:
-                health_lost, is_lethal = outgoing_slot
-                encode_shared_outgoing_into(slot, health_lost, is_lethal, np_shared)
+                health_lost, is_lethal, is_trigger_fired = outgoing_slot
+                encode_shared_outgoing_into(
+                    slot, health_lost, is_lethal, is_trigger_fired, np_shared
+                )
 
     # Tags. Shared w/ Cards and Relics
     encode_shared_tag_into(_TAGS_OF_POTION_NAME.get(potion.name, ()), np_shared)
@@ -131,7 +134,8 @@ def project_outgoing_potion(game_state: GameState) -> dict[int, Outgoing]:
     amounts), not a Card's hits: no Strength, Weak, Vulnerable or The Boot changes them. Intangible
     clamps each, block takes them first, and Invincible caps the HP lost at what it has left this
     turn. An area Potion's values hold for every slot at once, a targeted one's for aiming it at
-    each slot.
+    each slot. It fires a Monster's HP trigger (`get_health_to_trigger`) when its HP lost reaches
+    it and the Monster lives.
 
     Not counted: Sadistic Nature's hit for a debuff a Potion lands, what a death sets off (Corpse
     Explosion), and the work a drink at an open selection waits behind (a halted play's sweeps,
@@ -145,8 +149,9 @@ def project_outgoing_potion(game_state: GameState) -> dict[int, Outgoing]:
     Returns
     -------
     dict[int, Outgoing]
-        Each belt Potion's (HP lost, lethal) against each slot, by the Potion's id, for those with
-        such a hit; None at the slots with no Monster or a half-dead one. Empty outside Combat.
+        Each belt Potion's (HP lost, lethal, trigger fired) against each slot, by the Potion's id,
+        for those with such a hit; None at the slots with no Monster or a half-dead one. Empty
+        outside Combat.
     """
     if game_state.combat is None:
         return {}
@@ -167,14 +172,16 @@ def project_outgoing_potion(game_state: GameState) -> dict[int, Outgoing]:
         if not damages:
             continue
 
-        outgoing: list[tuple[int, bool] | None] = [None] * MAX_MONSTERS
+        outgoing: list[tuple[int, bool, bool] | None] = [None] * MAX_MONSTERS
         for monster in monsters:
             combatant_monster = make_combatant(
                 EntityKind.MONSTER, monster.health, monster.block, stacks_of_monster[monster.id]
             )
             for damage in damages:
                 deal_damage(combatant_monster, damage, None)
-            outgoing[monster.slot] = (combatant_monster.health_lost, combatant_monster.is_lethal)
+            outgoing[monster.slot] = get_outgoing_slot(
+                combatant_monster, monster, stacks_of_monster[monster.id]
+            )
         outgoing_of_potion[potion.id] = tuple(outgoing)
 
     return outgoing_of_potion

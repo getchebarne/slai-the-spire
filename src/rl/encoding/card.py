@@ -33,6 +33,7 @@ from slai import get_card_templates
 from src.rl.constants import MAX_SIZE_CARD_PILE_DRAW
 from src.rl.encoding.damage import Combatant
 from src.rl.encoding.damage import deal_damage
+from src.rl.encoding.damage import get_outgoing_slot
 from src.rl.encoding.damage import get_stacks_of_modifier_kind
 from src.rl.encoding.damage import lose_health
 from src.rl.encoding.damage import make_combatant
@@ -245,8 +246,10 @@ def encode_card_into(
     if outgoing is not None:
         for slot, outgoing_slot in enumerate(outgoing):
             if outgoing_slot is not None:
-                health_lost, is_lethal = outgoing_slot
-                encode_shared_outgoing_into(slot, health_lost, is_lethal, np_shared)
+                health_lost, is_lethal, is_trigger_fired = outgoing_slot
+                encode_shared_outgoing_into(
+                    slot, health_lost, is_lethal, is_trigger_fired, np_shared
+                )
 
     # Tags. Shared w/ Relics and Potions
     encode_shared_tag_into(_TAGS_OF_CARD_NAME.get(card.name, ()), np_shared)
@@ -410,6 +413,9 @@ def project_outgoing(game_state: GameState) -> dict[int, Outgoing]:
     Vulnerable, what a targeted Card's play sets off on the other Monsters, and that a play that
     kills the Character lands nothing queued behind its death.
 
+    The play fires a Monster's HP trigger (`get_health_to_trigger`) when its HP lost reaches it
+    and the Monster lives.
+
     Parameters
     ----------
     game_state : GameState
@@ -418,9 +424,9 @@ def project_outgoing(game_state: GameState) -> dict[int, Outgoing]:
     Returns
     -------
     dict[int, Outgoing]
-        Each hand Card's (HP lost, lethal) against each slot, by the Card's id; None at the slots
-        where the engine shows it no hit and its play sets nothing off, a half-dead Monster's
-        among them. Empty outside Combat.
+        Each hand Card's (HP lost, lethal, trigger fired) against each slot, by the Card's id;
+        None at the slots where the engine shows it no hit and its play sets nothing off, a
+        half-dead Monster's among them. Empty outside Combat.
     """
     combat = game_state.combat
     if combat is None:
@@ -498,7 +504,7 @@ def project_outgoing(game_state: GameState) -> dict[int, Outgoing]:
             damages_sweep = damages_panache + damages_letter_opener
         has_sweep = bool(damages_sweep) or thousand_cuts_char > 0
 
-        outgoing: list[tuple[int, bool] | None] = [None] * MAX_MONSTERS
+        outgoing: list[tuple[int, bool, bool] | None] = [None] * MAX_MONSTERS
         for monster in monsters:
             damage = damage_card[monster.slot]
             stacks_of_modifier_kind_monster = stacks_of_monster[monster.id]
@@ -564,7 +570,9 @@ def project_outgoing(game_state: GameState) -> dict[int, Outgoing]:
                 if not is_block_ahead:
                     for _ in range(num_debuff_attempts - artifact_monster):
                         deal_damage(combatant_monster, sadistic_nature_char, None)
-            outgoing[monster.slot] = (combatant_monster.health_lost, combatant_monster.is_lethal)
+            outgoing[monster.slot] = get_outgoing_slot(
+                combatant_monster, monster, stacks_of_modifier_kind_monster
+            )
         outgoing_of_card[card.id] = tuple(outgoing)
 
     return outgoing_of_card
