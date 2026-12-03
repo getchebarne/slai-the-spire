@@ -12,8 +12,11 @@ from slai import MAX_TORII_DAMAGE
 from slai import MIN_BOOT_DAMAGE
 from slai import MIN_TORII_DAMAGE
 from slai import TORII_DAMAGE_LANDED
+from slai import CandidatePool
 from slai import Modifier
 from slai import ModifierKind
+from slai import SelectionKindAll
+from slai import Target
 
 from src.rl.constants import INVINCIBLE_STACKS_OF_ASCENSION
 from src.rl.types import EntityKind
@@ -234,3 +237,30 @@ def deal_damage(combatant: Combatant, amount: int, entity_kind_source: EntityKin
     # Accumulate lost health if any
     if damage_over_block > 0:
         lose_health(combatant, damage_over_block, entity_kind_source)
+
+
+def reaches_monster(target: Target | None) -> bool:
+    """Return whether an Effect with `target` reaches a Monster its Card or Potion is aimed at.
+
+    It does when it targets the selected Monster or every Monster, with no filter. A random
+    target reaches no Monster for sure.
+
+    Parameters
+    ----------
+    target : Target | None
+        The Effect's target; None for an Effect without one.
+
+    Returns
+    -------
+    bool
+        Whether it reaches the Monster.
+    """
+    match target:
+        case Target(candidate_pool=CandidatePool.MonsterSelected, filters=[]):
+            return True
+        case Target(
+            candidate_pool=CandidatePool.Monsters, filters=[], selection_kind=SelectionKindAll()
+        ):
+            return True
+
+    return False

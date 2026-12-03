@@ -25,7 +25,7 @@ from src.rl.types import Tag
 _ENCODING_DIM_STASIS_SLOT = MAX_MONSTERS
 ENCODING_DIM_STASIS_SLOT_SPARSE = 1
 
-# The outgoing columns: what a Card play would take off each slot's Monster
+# The outgoing columns: what a Card play or a Potion would take off each slot's Monster
 _OUTGOING_HEALTH_LOST_MAX = int(MAX_SCALED * SCALE_HEALTH)  # Where its scalar clips
 _OUTGOING_LINEAR_SQRT_THRESHOLD = 25
 _OUTGOING_DIM = get_piecewise_dim(0, _OUTGOING_HEALTH_LOST_MAX, _OUTGOING_LINEAR_SQRT_THRESHOLD)
@@ -104,18 +104,18 @@ def encode_shared_stasis_slot_into(slot: int, np_shared: np.ndarray) -> None:
 def encode_shared_outgoing_into(
     slot: int, health_lost: int, is_lethal: bool, np_shared: np.ndarray
 ) -> None:
-    """Write what a Card play would take off a slot's Monster at that slot's outgoing columns.
+    """Write what a Card play or a Potion would take off a slot's Monster at its outgoing columns.
 
     Parameters
     ----------
     slot : int
-        The slot of a Monster the token's Card's play would land on, or of the token's Monster.
+        The slot of a Monster the token's Card or Potion would land on, or of the token's Monster.
     health_lost : int
-        The HP the token's Card would take off that Monster, or the most one playable hand Card
-        would take off the token's Monster.
+        The HP the token's Card or Potion would take off that Monster, or the most one playable
+        hand Card would take off the token's Monster.
     is_lethal : bool
-        Whether the token's Card would kill that Monster, or whether one playable hand Card would
-        kill the token's Monster.
+        Whether the token's Card or Potion would kill that Monster, or whether one playable hand
+        Card would kill the token's Monster.
     np_shared : np.ndarray
         (ENCODING_DIM_SHARED,) float32. The token's shared block, written in place.
     """

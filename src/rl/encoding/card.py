@@ -4,7 +4,6 @@ import numpy as np
 from slai import MAX_ENERGY_MAX
 from slai import MAX_MONSTERS
 from slai import NUM_CHEMICAL_X_REPEATS
-from slai import CandidatePool
 from slai import Card
 from slai import CardColor
 from slai import CardCostKind
@@ -29,8 +28,6 @@ from slai import ModifierKind
 from slai import PlaySource
 from slai import Relic
 from slai import RelicName
-from slai import SelectionKindAll
-from slai import Target
 from slai import get_card_templates
 
 from src.rl.constants import MAX_SIZE_CARD_PILE_DRAW
@@ -39,6 +36,7 @@ from src.rl.encoding.damage import deal_damage
 from src.rl.encoding.damage import get_stacks_of_modifier_kind
 from src.rl.encoding.damage import lose_health
 from src.rl.encoding.damage import make_combatant
+from src.rl.encoding.damage import reaches_monster
 from src.rl.encoding.layout import make_channel_allocator
 from src.rl.encoding.shared import encode_shared_outgoing_into
 from src.rl.encoding.shared import encode_shared_price_into
@@ -243,7 +241,7 @@ def encode_card_into(
     if slot_holder is not None:
         encode_shared_stasis_slot_into(slot_holder, np_shared)
 
-    # Outgoing. Shared w/ Monsters
+    # Outgoing. Shared w/ Monsters and Potions
     if outgoing is not None:
         for slot, outgoing_slot in enumerate(outgoing):
             if outgoing_slot is not None:
@@ -301,33 +299,6 @@ def get_record_key_card(
     )
 
 
-def _reaches_monster(target: Target | None) -> bool:
-    """Return whether an Effect with `target` reaches a Monster its Card is played at.
-
-    It does when it targets the selected Monster or every Monster, with no filter. A random
-    target reaches no Monster for sure.
-
-    Parameters
-    ----------
-    target : Target | None
-        The Effect's target; None for an Effect without one.
-
-    Returns
-    -------
-    bool
-        Whether it reaches the Monster.
-    """
-    match target:
-        case Target(candidate_pool=CandidatePool.MonsterSelected, filters=[]):
-            return True
-        case Target(
-            candidate_pool=CandidatePool.Monsters, filters=[], selection_kind=SelectionKindAll()
-        ):
-            return True
-
-    return False
-
-
 def _count_debuff_attempts(
     effects_play: list[Effect],
     num_repeats: int,
@@ -375,7 +346,7 @@ def _count_debuff_attempts(
             case _:
                 continue
 
-        if not _reaches_monster(effect.target):
+        if not reaches_monster(effect.target):
             continue
 
         # A debuff attempt: stacks gained of a non-buff Modifier, or Strength or Dexterity lost
@@ -491,7 +462,7 @@ def project_outgoing(game_state: GameState) -> dict[int, Outgoing]:
         damages_letter_opener = [
             effect.amount
             for effect in relic.effects_counter
-            if isinstance(effect, EffectDamageDeal) and _reaches_monster(effect.target)
+            if isinstance(effect, EffectDamageDeal) and reaches_monster(effect.target)
         ]
 
     outgoing_of_card: dict[int, Outgoing] = {}

@@ -52,6 +52,7 @@ from src.rl.encoding.potion import ENCODING_DIM_POTION
 from src.rl.encoding.potion import ENCODING_DIM_POTION_SPARSE
 from src.rl.encoding.potion import encode_potion_into
 from src.rl.encoding.potion import get_record_key_potion
+from src.rl.encoding.potion import project_outgoing_potion
 from src.rl.encoding.relic import ENCODING_DIM_RELIC
 from src.rl.encoding.relic import ENCODING_DIM_RELIC_SPARSE
 from src.rl.encoding.relic import encode_relic_into
@@ -126,7 +127,10 @@ ENCODING_DIM_TOKEN_SPARSE = max(
     + ENCODING_DIM_OUTGOING_CARD_SPARSE
     + ENCODING_DIM_TAG_SPARSE,
     ENCODING_DIM_RELIC_SPARSE + ENCODING_DIM_PRICE_SPARSE + ENCODING_DIM_TAG_SPARSE,
-    ENCODING_DIM_POTION_SPARSE + ENCODING_DIM_PRICE_SPARSE + ENCODING_DIM_TAG_SPARSE,
+    ENCODING_DIM_POTION_SPARSE
+    + ENCODING_DIM_PRICE_SPARSE
+    + ENCODING_DIM_OUTGOING_CARD_SPARSE
+    + ENCODING_DIM_TAG_SPARSE,
     ENCODING_DIM_MONSTER_SPARSE
     + ENCODING_DIM_HEALTH_BLOCK_SPARSE
     + ENCODING_DIM_STASIS_SLOT_SPARSE
@@ -512,6 +516,7 @@ def _encode_tokens_into(game_state: GameState, tokens: Sequence[Token]) -> list[
     character = get_character(game_state)
     incoming = project_incoming(game_state)
     outgoing_of_card = project_outgoing(game_state)
+    outgoing_of_potion = project_outgoing_potion(game_state)
 
     # What the Card rows weigh their cost against: outside Combat, a turn's energy
     energy = (
@@ -619,7 +624,11 @@ def _encode_tokens_into(game_state: GameState, tokens: Sequence[Token]) -> list[
                 usable = entity.usable and not action_masked(
                     game_state, Action(ActionType.PotionUse, [entity.id])
                 )
-                record_key_potion = get_record_key_potion(entity, usable, gold)
+
+                # What drinking it would take off each slot's Monster, while it is in the belt
+                outgoing = outgoing_of_potion.get(entity.id)
+
+                record_key_potion = get_record_key_potion(entity, usable, gold, outgoing)
                 record = _RECORD_OF_POTION.get(record_key_potion)
                 if record is None:
                     np_row = np.zeros(ENCODING_DIM_TOKEN, dtype=np.float32)
@@ -627,6 +636,7 @@ def _encode_tokens_into(game_state: GameState, tokens: Sequence[Token]) -> list[
                         entity,
                         usable,
                         gold,
+                        outgoing,
                         np_row[COL_START_POTION:COL_START_MONSTER],
                         np_row[_COL_START_SHARED:],
                     )

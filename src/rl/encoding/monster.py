@@ -383,7 +383,7 @@ def encode_monster_into(
     # Stasis slot. Shared w/ Cards in the stasis pile
     encode_shared_stasis_slot_into(monster.slot, np_shared)
 
-    # Outgoing: the best playable hand Card's. Shared w/ hand Cards
+    # Outgoing: the best playable hand Card's. Shared w/ hand Cards and Potions
     if outgoing_monster:
         encode_shared_outgoing_into(
             monster.slot,

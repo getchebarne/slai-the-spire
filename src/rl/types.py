@@ -67,7 +67,7 @@ type Entity = Card | Relic | Potion | Monster | EventOption | Character | Room
 # The collection kinds of the collections holding an Entity, in window order, then the Entity
 type Token = tuple[tuple[CollectionKind, ...], Entity]
 
-# A hand Card's (HP lost, lethal) per Monster slot, None where it shows no hit and sets nothing off
+# A hand Card's or a Potion's (HP lost, lethal) per Monster slot, None if nothing lands
 type Outgoing = tuple[tuple[int, bool] | None, ...]
 
 # The record key of a Card, of a Relic and of a Potion: everything its token's row reads
@@ -75,7 +75,7 @@ type RecordKeyCard = tuple[
     int, int, int | None, int | None, int | None, PlaySource | None, Outgoing | None
 ]
 type RecordKeyRelic = tuple[int, bool, bool, int | None]
-type RecordKeyPotion = tuple[int, bool, int | None]
+type RecordKeyPotion = tuple[int, bool, int | None, Outgoing | None]
 
 # A state's Map key: all that its Map's features and topology depend on (`tokens.get_map_key`)
 type MapKey = tuple[int, int | None, int | None, int, bool]
