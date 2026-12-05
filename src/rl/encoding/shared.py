@@ -8,11 +8,14 @@ from collections.abc import Iterable
 import numpy as np
 from slai import MAX_MONSTERS
 
+from src.rl.constants import MAX_SCALED
 from src.rl.constants import SCALE_HEALTH
 from src.rl.encoding.health_block import ENCODING_DIM_HEALTH_BLOCK
 from src.rl.encoding.health_block import encode_health_block_into
 from src.rl.encoding.layout import make_channel_allocator
+from src.rl.encoding.scalars import encode_piecewise_into
 from src.rl.encoding.scalars import get_linear_norm
+from src.rl.encoding.scalars import get_piecewise_dim
 from src.rl.encoding.shop import ENCODING_DIM_PRICE
 from src.rl.encoding.shop import encode_price_into
 from src.rl.types import Tag
@@ -23,8 +26,14 @@ _ENCODING_DIM_STASIS_SLOT = MAX_MONSTERS
 ENCODING_DIM_STASIS_SLOT_SPARSE = 1
 
 # The outgoing columns: what a Card play would take off each slot's Monster
-ENCODING_DIM_OUTGOING_CARD_SPARSE = 2 * MAX_MONSTERS
-ENCODING_DIM_OUTGOING_MONSTER_SPARSE = 2
+_OUTGOING_HEALTH_LOST_MAX = int(MAX_SCALED * SCALE_HEALTH)  # Where its scalar clips
+_OUTGOING_LINEAR_SQRT_THRESHOLD = 25
+_OUTGOING_DIM = get_piecewise_dim(0, _OUTGOING_HEALTH_LOST_MAX, _OUTGOING_LINEAR_SQRT_THRESHOLD)
+_OUTGOING_OHE_DIM = MAX_MONSTERS * _OUTGOING_DIM
+
+# Most nonzero outgoing columns a row holds: a slot's scalar, its two knots and its lethal flag
+ENCODING_DIM_OUTGOING_CARD_SPARSE = 4 * MAX_MONSTERS
+ENCODING_DIM_OUTGOING_MONSTER_SPARSE = 4
 
 # The Tag columns: a Multi-Hot over the Tags
 _ENCODING_DIM_TAG = len(Tag)
@@ -35,6 +44,7 @@ OFF_SHARED_HEALTH_BLOCK = _alloc("health_block", ENCODING_DIM_HEALTH_BLOCK)
 OFF_SHARED_PRICE = _alloc("price", ENCODING_DIM_PRICE)
 OFF_SHARED_STASIS_SLOT = _alloc("stasis_slot", _ENCODING_DIM_STASIS_SLOT)
 OFF_SHARED_OUTGOING_HEALTH_LOST = _alloc("outgoing_health_lost", MAX_MONSTERS, MAX_MONSTERS)
+_OFF_SHARED_OUTGOING_HEALTH_LOST_OHE = _alloc("outgoing_health_lost_ohe", _OUTGOING_OHE_DIM)
 _OFF_SHARED_OUTGOING_IS_LETHAL = _alloc("outgoing_is_lethal", MAX_MONSTERS, MAX_MONSTERS)
 OFF_SHARED_TAG = _alloc("tag", _ENCODING_DIM_TAG, ENCODING_DIM_TAG_SPARSE)
 
@@ -110,6 +120,13 @@ def encode_shared_outgoing_into(
         (ENCODING_DIM_SHARED,) float32. The token's shared block, written in place.
     """
     np_shared[OFF_SHARED_OUTGOING_HEALTH_LOST + slot] = get_linear_norm(health_lost, SCALE_HEALTH)
+    encode_piecewise_into(
+        health_lost,
+        0,
+        _OUTGOING_HEALTH_LOST_MAX,
+        _OUTGOING_LINEAR_SQRT_THRESHOLD,
+        np_shared[_OFF_SHARED_OUTGOING_HEALTH_LOST_OHE + slot * _OUTGOING_DIM :][:_OUTGOING_DIM],
+    )
     np_shared[_OFF_SHARED_OUTGOING_IS_LETHAL + slot] = float(is_lethal)
 
 
