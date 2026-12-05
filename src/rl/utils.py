@@ -22,6 +22,7 @@ from slai import RelicName
 
 from src.rl.constants import EDGE_DELTAS
 from src.rl.tokens import get_burning_path
+from src.rl.tokens import get_cells_next_room
 from src.rl.tokens import get_character
 from src.rl.tokens import get_entities
 from src.rl.tokens import get_room_burning
@@ -316,7 +317,7 @@ def action_masked(game_state: slai.GameState, action: slai.Action) -> bool:
     -------
     bool
         True for a wasted Potion discard, a Potion take under Sozu, an Event option a held Relic
-        voids and an action that gives up a key.
+        voids, a duplicate move into the last row and an action that gives up a key.
     """
     return (
         _potion_discard_wasted(game_state, action)
@@ -325,8 +326,38 @@ def action_masked(game_state: slai.GameState, action: slai.Action) -> bool:
             action.action_type is ActionType.EventOptionSelect
             and event_option_wasted(game_state, action.ids[0])
         )
+        or _room_select_duplicate(game_state, action)
         or _forfeits_key(game_state, action)
     )
+
+
+def _room_select_duplicate(game_state: slai.GameState, action: slai.Action) -> bool:
+    """Return whether a RoomSelect is a duplicate move into the Map's last row.
+
+    Every Room on the last row is a Rest Site with no edges, and leaving any of them enters the
+    Boss Room, so one move stands for all: into the lowest column the current Room's edges reach,
+    which spends no Wing Boots charge.
+
+    Parameters
+    ----------
+    game_state : slai.GameState
+        The state `action` is legal in.
+    action : slai.Action
+        One legal action.
+
+    Returns
+    -------
+    bool
+        True for a move into the last row to any column but that one.
+    """
+    if action.action_type is not ActionType.RoomSelect:
+        return False
+
+    (room_selected,) = get_entities(game_state, [action.ids[0]], slai.Room)
+    if room_selected.y != MAP_HEIGHT - 1:
+        return False
+
+    return (room_selected.y, room_selected.x) != min(get_cells_next_room(game_state))
 
 
 def _misses_room_burning(game_state: slai.GameState, action: slai.Action) -> bool:
