@@ -19,6 +19,7 @@ from slai import get_card_templates
 
 from src.rl.constants import INTENT_DAMAGE_TOTAL_MAX
 from src.rl.constants import MAX_SIZE_CARD_PILE_DECK
+from src.rl.constants import MAX_TURN_PLAYS
 from src.rl.constants import SCALE_GOLD
 from src.rl.constants import SCALE_HEALTH
 from src.rl.encoding.incoming import Incoming
@@ -99,7 +100,7 @@ ENCODING_DIM_CHARACTER = sum(w for _, w, _ in _CHANNEL_LAYOUT_CHARACTER)
 ENCODING_DIM_CHARACTER_SPARSE = sum(nonzeros for _, _, nonzeros in _CHANNEL_LAYOUT_CHARACTER)
 
 
-def _get_this_turn_plays_left(game_state: GameState, combat: Combat) -> int | None:
+def _get_this_turn_plays_left(game_state: GameState, combat: Combat) -> int:
     """Return how many more Cards the turn's play cap allows.
 
     Parameters
@@ -111,9 +112,9 @@ def _get_this_turn_plays_left(game_state: GameState, combat: Combat) -> int | No
 
     Returns
     -------
-    int | None
-        The plays left under the tightest cap, Normality's while it's in hand, else Velvet
-        Choker's; None with neither.
+    int
+        The plays left under the tightest cap: Normality's while it's in hand, else Velvet
+        Choker's, else the masks' own.
     """
     hand = get_entities(game_state, combat.id_card_pile_hand, Card)
     if any(card.name == CardName.Normality for card in hand):
@@ -121,7 +122,7 @@ def _get_this_turn_plays_left(game_state: GameState, combat: Combat) -> int | No
     elif relic_held(game_state, RelicName.VelvetChoker):
         plays_max = MAX_VELVET_CHOKER_PLAYS
     else:
-        return None
+        plays_max = MAX_TURN_PLAYS
 
     return max(plays_max - combat.this_turn_cards_played, 0)
 
@@ -209,7 +210,7 @@ def encode_character_into(
             combat.this_turn_cards_played, MAX_SIZE_CARD_PILE_DECK
         )
         this_turn_plays_left = _get_this_turn_plays_left(game_state, combat)
-        if this_turn_plays_left is not None:
+        if this_turn_plays_left < _THIS_TURN_PLAYS_LEFT_DIM:
             np_own[_OFF_CHARACTER_THIS_TURN_PLAYS_LEFT + this_turn_plays_left] = 1.0
         np_own[_OFF_CHARACTER_PANACHE_COUNTDOWN] = combat.panache_countdown / PANACHE_PLAYS
         np_own[_OFF_CHARACTER_ORANGE_PELLETS_PLAYED_ATTACK] = float(

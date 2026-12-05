@@ -21,6 +21,7 @@ from slai import PotionName
 from slai import RelicName
 
 from src.rl.constants import EDGE_DELTAS
+from src.rl.constants import MAX_TURN_PLAYS
 from src.rl.tokens import get_burning_path
 from src.rl.tokens import get_cells_next_room
 from src.rl.tokens import get_character
@@ -300,6 +301,29 @@ def event_option_wasted(game_state: slai.GameState, id_option: int) -> bool:
             return False
 
 
+def _card_play_capped(game_state: slai.GameState, action: slai.Action) -> bool:
+    """Return whether `action` plays a Card once the turn's plays have reached the cap.
+
+    Parameters
+    ----------
+    game_state : slai.GameState
+        The state `action` is legal in.
+    action : slai.Action
+        One legal action.
+
+    Returns
+    -------
+    bool
+        True for a CardPlay from `MAX_TURN_PLAYS` plays on.
+    """
+    if action.action_type is not ActionType.CardPlay:
+        return False
+
+    combat = game_state.combat
+
+    return combat is not None and combat.this_turn_cards_played >= MAX_TURN_PLAYS
+
+
 def action_masked(game_state: slai.GameState, action: slai.Action) -> bool:
     """Return whether the masks remove `action`, an engine-legal action the policy never needs.
 
@@ -317,7 +341,8 @@ def action_masked(game_state: slai.GameState, action: slai.Action) -> bool:
     -------
     bool
         True for a wasted Potion discard, a Potion take under Sozu, an Event option a held Relic
-        voids, a duplicate move into the last row and an action that gives up a key.
+        voids, a duplicate move into the last row, an action that gives up a key and a Card play
+        past the turn's cap.
     """
     return (
         _potion_discard_wasted(game_state, action)
@@ -328,6 +353,7 @@ def action_masked(game_state: slai.GameState, action: slai.Action) -> bool:
         )
         or _room_select_duplicate(game_state, action)
         or _forfeits_key(game_state, action)
+        or _card_play_capped(game_state, action)
     )
 
 
