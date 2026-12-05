@@ -151,6 +151,7 @@ def _cost_offset(card: Card) -> float:
 
 def encode_card_into(
     card: Card,
+    playable: bool,
     energy: int,
     draw_below: int | None,
     gold: int,
@@ -169,6 +170,8 @@ def encode_card_into(
     ----------
     card : Card
         The Card.
+    playable : bool
+        Whether the policy can play it: the engine's `Card.playable` with the masks folded in.
     energy : int
         What its cost weighs against: the Character's energy in Combat, a turn's outside it.
     draw_below : int | None
@@ -205,7 +208,7 @@ def encode_card_into(
     np_own[_OFF_CARD_ETHEREAL] = float(card.ethereal)
     np_own[_OFF_CARD_RETAIN] = float(card.retain)
     np_own[_OFF_CARD_REQUIRES_TARGET] = float(card.requires_target)
-    np_own[_OFF_CARD_PLAYABLE] = float(card.playable)
+    np_own[_OFF_CARD_PLAYABLE] = float(playable)
     np_own[_OFF_CARD_ENERGY_DELTA] = (
         max(-_COST_MAX, min(energy - card.cost, _COST_MAX)) / _COST_MAX
     )
@@ -245,6 +248,7 @@ def encode_card_into(
 
 def get_record_key_card(
     card: Card,
+    playable: bool,
     energy: int,
     draw_below: int | None,
     gold: int,
@@ -258,6 +262,8 @@ def get_record_key_card(
     ----------
     card : Card
         The Card.
+    playable : bool
+        Whether the policy can play it: the engine's `Card.playable` with the masks folded in.
     energy : int
         What its cost weighs against: the Character's energy in Combat, a turn's outside it.
     draw_below : int | None
@@ -275,12 +281,14 @@ def get_record_key_card(
     Returns
     -------
     RecordKeyCard
-        Its identity_hash, the energy, the Cards below it, the gold when it has a price, its
-        holder's slot while it is in stasis, its play source while it is queued, and what playing
-        it would take off each slot's Monster while it is in the hand.
+        Its identity_hash, whether the policy can play it, the energy, the Cards below it, the
+        gold when it has a price, its holder's slot while it is in stasis, its play source while
+        it is queued, and what playing it would take off each slot's Monster while it is in the
+        hand.
     """
     return (
         card.identity_hash,
+        playable,
         energy,
         draw_below,
         get_record_key_price(card.price, gold),

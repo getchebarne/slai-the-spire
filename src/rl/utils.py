@@ -301,24 +301,19 @@ def event_option_wasted(game_state: slai.GameState, id_option: int) -> bool:
             return False
 
 
-def _card_play_capped(game_state: slai.GameState, action: slai.Action) -> bool:
-    """Return whether `action` plays a Card once the turn's plays have reached the cap.
+def card_plays_capped(game_state: slai.GameState) -> bool:
+    """Return whether the turn's Card plays have reached the cap, which closes the rest.
 
     Parameters
     ----------
     game_state : slai.GameState
-        The state `action` is legal in.
-    action : slai.Action
-        One legal action.
+        The state to read.
 
     Returns
     -------
     bool
-        True for a CardPlay from `MAX_CARD_PLAYS_TURN` plays on.
+        True in a Combat from `MAX_CARD_PLAYS_TURN` plays of the turn on.
     """
-    if action.action_type is not ActionType.CardPlay:
-        return False
-
     combat = game_state.combat
 
     return combat is not None and combat.this_turn_cards_played >= MAX_CARD_PLAYS_TURN
@@ -329,6 +324,7 @@ def action_masked(game_state: slai.GameState, action: slai.Action) -> bool:
 
     The encoder's masks, the scripted fold and the Potion `usable` column all read this one check,
     so a new mask also changes that model input. The Card and Potion dedup is the encoder's own.
+    The Card `playable` column reads the play cap's check alone (`card_plays_capped`).
 
     Parameters
     ----------
@@ -353,7 +349,7 @@ def action_masked(game_state: slai.GameState, action: slai.Action) -> bool:
         )
         or _room_select_duplicate(game_state, action)
         or _forfeits_key(game_state, action)
-        or _card_play_capped(game_state, action)
+        or (action.action_type is ActionType.CardPlay and card_plays_capped(game_state))
     )
 
 

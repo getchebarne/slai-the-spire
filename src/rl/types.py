@@ -72,7 +72,7 @@ type Outgoing = tuple[tuple[int, bool] | None, ...]
 
 # The record key of a Card, of a Relic and of a Potion: everything its token's row reads
 type RecordKeyCard = tuple[
-    int, int, int | None, int | None, int | None, PlaySource | None, Outgoing | None
+    int, bool, int, int | None, int | None, int | None, PlaySource | None, Outgoing | None
 ]
 type RecordKeyRelic = tuple[int, bool, bool, int | None]
 type RecordKeyPotion = tuple[int, bool, int | None]
