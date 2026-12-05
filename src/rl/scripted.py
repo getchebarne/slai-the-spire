@@ -60,6 +60,9 @@ _RELICS_UNSCRIPTED = frozenset(
     }
 )
 
+# The Common Relics whose pickup upgrades random Skills or Attacks of the deck
+_RELICS_UPGRADING_DECK = frozenset({RelicName.WarPaint, RelicName.Whetstone})
+
 
 def _reward_take_free(game_state: GameState, reward: Reward, action: Action) -> bool:
     """Return whether `action` takes something from the Reward that costs nothing.
@@ -78,8 +81,8 @@ def _reward_take_free(game_state: GameState, reward: Reward, action: Action) -> 
     bool
         True for the gold, for a scripted Special Relic, for a Relic of a scripted tier whose name
         isn't unscripted, as long as no Sapphire Key is linked to it and it isn't Tiny Chest under
-        Cursed Key, Omamori with a Relic that gives a Curse a use held, or Peace Pipe with Coffee
-        Dripper held, and for a
+        Cursed Key, Omamori with a Relic that gives a Curse a use held, Peace Pipe with Coffee
+        Dripper held, or War Paint or Whetstone while a Card is offered, and for a
         Potion when every offered one fits in the belt, no other Entropic Brew is held or offered,
         and it isn't one that Mark of the Bloom voids while held.
     """
@@ -104,6 +107,9 @@ def _reward_take_free(game_state: GameState, reward: Reward, action: Action) -> 
             peace_pipe_forced = relic.name == RelicName.PeacePipe and relic_held(
                 game_state, RelicName.CoffeeDripper
             )
+
+            # A Card on offer, taken first, could get one of War Paint's or Whetstone's upgrades
+            upgrade_before_card = relic.name in _RELICS_UPGRADING_DECK and any(reward.id_cards)
             
             return (
                 (relic.tier in _RELIC_TIERS_SCRIPTED or relic.name in _RELICS_SPECIAL_SCRIPTED)
@@ -112,6 +118,7 @@ def _reward_take_free(game_state: GameState, reward: Reward, action: Action) -> 
                 and not tiny_chest_cursed
                 and not omamori_negates_wanted
                 and not peace_pipe_forced
+                and not upgrade_before_card
             )
         
         case ActionType.RewardTakePotion:
