@@ -20,6 +20,9 @@ from src.rl.tokens import get_y_x_current
 
 _MAX_STEPS_EPISODE = 3000
 
+# The eval battery's seeds; training games draw theirs above them
+EVAL_SEEDS = range(1024)
+
 
 @dataclass
 class EpisodeResult:

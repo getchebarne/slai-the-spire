@@ -14,6 +14,7 @@ from slai import GameState
 
 from src.rl.actions import engine_action
 from src.rl.algorithms.actor_critic.curriculum import ascensions
+from src.rl.algorithms.actor_critic.envs import EVAL_SEEDS
 from src.rl.algorithms.actor_critic.envs import EpisodeResult
 from src.rl.algorithms.actor_critic.envs import new_env
 from src.rl.algorithms.actor_critic.envs import step_env
@@ -27,9 +28,6 @@ from src.rl.types import Reserved
 from src.rl.types import States
 from src.rl.utils import parent_alive
 
-
-_EVAL_NUM_EPISODES = 256
-_EVAL_SEEDS = tuple(range(_EVAL_NUM_EPISODES))
 
 # The share of its GPU's memory the eval process may reserve
 _EVAL_MEMORY_FRACTION = 0.1
@@ -96,15 +94,15 @@ def _run_eval_battery(
     """
     batch_env: list[GameEnv] = []
     batch_game_state: list[GameState] = []
-    for ascension, seed in zip(ascensions(ascension_current, len(_EVAL_SEEDS)), _EVAL_SEEDS):
+    for ascension, seed in zip(ascensions(ascension_current, len(EVAL_SEEDS)), EVAL_SEEDS):
         env, game_state = new_env(ascension, seed)
         batch_env.append(env)
         batch_game_state.append(game_state)
 
-    episode_results = [EpisodeResult() for _ in _EVAL_SEEDS]
+    episode_results = [EpisodeResult() for _ in EVAL_SEEDS]
 
     # The games still running, by index in seed order
-    batch_idx_game = list(range(len(_EVAL_SEEDS)))
+    batch_idx_game = list(range(len(EVAL_SEEDS)))
     states_reserved: States[Reserved] | None = None
     with torch.no_grad():
         while batch_idx_game:
@@ -113,7 +111,7 @@ def _run_eval_battery(
                 legal_actions = batch_env[idx_game].get_legal_actions()
                 if not legal_actions:
                     raise RuntimeError(
-                        f"Non-terminal state has no legal action (seed={_EVAL_SEEDS[idx_game]}, "
+                        f"Non-terminal state has no legal action (seed={EVAL_SEEDS[idx_game]}, "
                         f"step={episode_results[idx_game].length})"
                     )
 
