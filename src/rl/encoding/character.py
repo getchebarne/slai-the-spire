@@ -20,8 +20,8 @@ from slai import RelicName
 from slai import get_card_templates
 
 from src.rl.constants import INTENT_DAMAGE_TOTAL_MAX
+from src.rl.constants import MAX_CARD_PLAYS_TURN
 from src.rl.constants import MAX_SIZE_CARD_PILE_DECK
-from src.rl.constants import MAX_TURN_PLAYS
 from src.rl.constants import SCALE_GOLD
 from src.rl.constants import SCALE_HEALTH
 from src.rl.encoding.damage import get_stacks_of_modifier_kind
@@ -127,7 +127,7 @@ def _get_this_turn_plays_left(game_state: GameState, combat: Combat) -> int:
     elif relic_held(game_state, RelicName.VelvetChoker):
         plays_max = MAX_VELVET_CHOKER_PLAYS
     else:
-        plays_max = MAX_TURN_PLAYS
+        plays_max = MAX_CARD_PLAYS_TURN
     plays_left = plays_max - combat.this_turn_cards_played
 
     # Time Warp ends the turn at its own count

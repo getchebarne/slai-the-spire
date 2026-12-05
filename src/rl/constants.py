@@ -97,7 +97,7 @@ MAX_SIZE_CARD_MATCH_PAIRS = _slai.MATCH_AND_KEEP_ATTEMPTS  # One pair per attemp
 MAX_SIZE_CARD_PILE_DECK = 80
 
 # Most Card plays a turn: the masks close the plays past it
-MAX_TURN_PLAYS = 250
+MAX_CARD_PLAYS_TURN = 250
 
 # Relics offered per Reward: boss Rewards roll mutually exclusive Relics
 MAX_RELIC_REWARDS = _slai.NUM_BOSS_RELIC_REWARDS

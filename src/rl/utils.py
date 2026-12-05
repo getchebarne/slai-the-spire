@@ -21,7 +21,7 @@ from slai import PotionName
 from slai import RelicName
 
 from src.rl.constants import EDGE_DELTAS
-from src.rl.constants import MAX_TURN_PLAYS
+from src.rl.constants import MAX_CARD_PLAYS_TURN
 from src.rl.tokens import get_burning_path
 from src.rl.tokens import get_cells_next_room
 from src.rl.tokens import get_character
@@ -314,14 +314,14 @@ def _card_play_capped(game_state: slai.GameState, action: slai.Action) -> bool:
     Returns
     -------
     bool
-        True for a CardPlay from `MAX_TURN_PLAYS` plays on.
+        True for a CardPlay from `MAX_CARD_PLAYS_TURN` plays on.
     """
     if action.action_type is not ActionType.CardPlay:
         return False
 
     combat = game_state.combat
 
-    return combat is not None and combat.this_turn_cards_played >= MAX_TURN_PLAYS
+    return combat is not None and combat.this_turn_cards_played >= MAX_CARD_PLAYS_TURN
 
 
 def action_masked(game_state: slai.GameState, action: slai.Action) -> bool:
