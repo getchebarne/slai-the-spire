@@ -9,11 +9,13 @@ from slai import MAX_VELVET_CHOKER_PLAYS
 from slai import MIN_CARD_REWARD_ROLL_OFFSET
 from slai import PANACHE_PLAYS
 from slai import POTION_DROP_CHANCE_BASE
+from slai import TIME_WARP_PLAYS
 from slai import Card
 from slai import CardCostKindMinusDiscardsThisTurn
 from slai import CardName
 from slai import Combat
 from slai import GameState
+from slai import ModifierKind
 from slai import RelicName
 from slai import get_card_templates
 
@@ -22,6 +24,7 @@ from src.rl.constants import MAX_SIZE_CARD_PILE_DECK
 from src.rl.constants import MAX_TURN_PLAYS
 from src.rl.constants import SCALE_GOLD
 from src.rl.constants import SCALE_HEALTH
+from src.rl.encoding.damage import get_stacks_of_modifier_kind
 from src.rl.encoding.incoming import Incoming
 from src.rl.encoding.layout import make_channel_allocator
 from src.rl.encoding.scalars import encode_piecewise_into
@@ -31,6 +34,7 @@ from src.rl.encoding.scalars import get_sqrt_norm
 from src.rl.encoding.shared import encode_shared_health_block_into
 from src.rl.tokens import get_character
 from src.rl.tokens import get_entities
+from src.rl.tokens import get_monster_entities
 from src.rl.tokens import relic_held
 
 
@@ -54,7 +58,8 @@ _THIS_TURN_DISCARDS_MAX = max(
     if isinstance(card_template.cost_kind, CardCostKindMinusDiscardsThisTurn)
 )
 
-_THIS_TURN_PLAYS_LEFT_DIM = MAX_VELVET_CHOKER_PLAYS + 1
+# The countdown shows the last plays: up to the widest of the game's own caps
+_THIS_TURN_PLAYS_LEFT_DIM = max(MAX_NORMALITY_PLAYS, MAX_VELVET_CHOKER_PLAYS, TIME_WARP_PLAYS) + 1
 
 
 # Health / Block is not here: it is the combatants' health/block columns (health_block.py)
@@ -101,12 +106,12 @@ ENCODING_DIM_CHARACTER_SPARSE = sum(nonzeros for _, _, nonzeros in _CHANNEL_LAYO
 
 
 def _get_this_turn_plays_left(game_state: GameState, combat: Combat) -> int:
-    """Return how many more Cards the turn's play cap allows.
+    """Return how many more Cards the turn's play caps allow.
 
     Parameters
     ----------
     game_state : GameState
-        The state, for its Relics.
+        The state, for its Relics and Monsters.
     combat : Combat
         The Combat, for the hand's ids and the turn's plays.
 
@@ -114,7 +119,7 @@ def _get_this_turn_plays_left(game_state: GameState, combat: Combat) -> int:
     -------
     int
         The plays left under the tightest cap: Normality's while it's in hand, else Velvet
-        Choker's, else the masks' own.
+        Choker's, else the masks' own; and Time Warp's, whose count runs across turns.
     """
     hand = get_entities(game_state, combat.id_card_pile_hand, Card)
     if any(card.name == CardName.Normality for card in hand):
@@ -123,8 +128,16 @@ def _get_this_turn_plays_left(game_state: GameState, combat: Combat) -> int:
         plays_max = MAX_VELVET_CHOKER_PLAYS
     else:
         plays_max = MAX_TURN_PLAYS
+    plays_left = plays_max - combat.this_turn_cards_played
 
-    return max(plays_max - combat.this_turn_cards_played, 0)
+    # Time Warp ends the turn at its own count
+    for monster in get_monster_entities(game_state):
+        stacks_of_modifier_kind = get_stacks_of_modifier_kind(monster.modifiers)
+        if ModifierKind.TimeWarp in stacks_of_modifier_kind:
+            plays_left_time_warp = TIME_WARP_PLAYS - stacks_of_modifier_kind[ModifierKind.TimeWarp]
+            plays_left = min(plays_left, plays_left_time_warp)
+
+    return max(plays_left, 0)
 
 
 def encode_character_into(
