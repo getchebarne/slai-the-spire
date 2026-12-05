@@ -12,12 +12,12 @@ from slai import CardKind
 from slai import CardName
 from slai import CardRarity
 from slai import CostScope
-from slai import EffectDamageFinisher
-from slai import EffectDamageFlechettes
-from slai import EffectDamageMindBlast
-from slai import EffectDamagePhysical
-from slai import EffectHeelHookProc
-from slai import EffectSkewerProc
+from slai import EffectKindDamageFinisher
+from slai import EffectKindDamageFlechettes
+from slai import EffectKindDamageMindBlast
+from slai import EffectKindDamagePhysical
+from slai import EffectKindHeelHookProc
+from slai import EffectKindSkewerProc
 from slai import GameState
 from slai import ModifierKind
 from slai import PlaySource
@@ -333,16 +333,19 @@ def project_outgoing(game_state: GameState) -> dict[int, Outgoing]:
         # Every Monster takes the first hits, only a poisoned one Bane's second
         hits = hits_poisoned = 0
         for effect in card.effects_play:
-            match effect:
-                case EffectDamagePhysical(if_poisoned=True):
-                    hits_poisoned += effect.instances
-                case EffectDamagePhysical():
-                    hits += effect.instances
-                case EffectDamageFinisher():
+            effect_kind = effect.effect_kind
+            match effect_kind:
+                case EffectKindDamagePhysical(if_poisoned=True):
+                    hits_poisoned += effect_kind.instances
+                case EffectKindDamagePhysical():
+                    hits += effect_kind.instances
+                case EffectKindDamageFinisher():
                     hits += this_turn_attacks
-                case EffectDamageFlechettes():
+                case EffectKindDamageFlechettes():
                     hits += num_skills_in_hand
-                case EffectHeelHookProc() | EffectSkewerProc() | EffectDamageMindBlast():
+                case (
+                    EffectKindHeelHookProc() | EffectKindSkewerProc() | EffectKindDamageMindBlast()
+                ):
                     hits += 1
 
         # An X-cost Card plays its Effects X times

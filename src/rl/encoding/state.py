@@ -9,6 +9,7 @@ from slai import ActionType
 from slai import Card
 from slai import Character
 from slai import Effect
+from slai import EffectKind
 from slai import EventOption
 from slai import GameState
 from slai import Modifier
@@ -16,6 +17,7 @@ from slai import Monster
 from slai import PlaySource
 from slai import Potion
 from slai import Relic
+from slai import TargetRule
 
 from src.rl.constants import COLLECTION_KINDS_OF_ENTITY_KIND
 from src.rl.constants import MAX_EFFECTS
@@ -30,6 +32,7 @@ from src.rl.encoding.character import ENCODING_DIM_CHARACTER_SPARSE
 from src.rl.encoding.character import encode_character_into
 from src.rl.encoding.context import encode_context_into
 from src.rl.encoding.effect import ENCODING_DIM_EFFECT_SPARSE
+from src.rl.encoding.effect import get_target_rule
 from src.rl.encoding.effect import make_effect_row
 from src.rl.encoding.energy import get_energy_max
 from src.rl.encoding.event import ENCODING_DIM_EVENT_OPTION
@@ -45,8 +48,8 @@ from src.rl.encoding.modifier import make_modifier_row
 from src.rl.encoding.monster import ENCODING_DIM_MONSTER
 from src.rl.encoding.monster import ENCODING_DIM_MONSTER_SPARSE
 from src.rl.encoding.monster import encode_monster_into
-from src.rl.encoding.monster import get_move_effects
-from src.rl.encoding.monster import get_move_effects_shown
+from src.rl.encoding.monster import get_move_effect_templates
+from src.rl.encoding.monster import get_move_effect_templates_shown
 from src.rl.encoding.monster import get_num_moves
 from src.rl.encoding.potion import ENCODING_DIM_POTION
 from src.rl.encoding.potion import ENCODING_DIM_POTION_SPARSE
@@ -176,8 +179,8 @@ _RECORD_OF_CARD: dict[RecordKeyCard, _Record] = {}
 _RECORD_OF_RELIC: dict[RecordKeyRelic, _Record] = {}
 _RECORD_OF_POTION: dict[RecordKeyPotion, _Record] = {}
 
-# Each Effect's row in _ROW_TABLE_EFFECT, under each source: an Effect hashes by field value
-_EFFECT_TABLE_ROW_OF_EFFECT: dict[tuple[Effect, EffectSource], int] = {}
+# Each Effect's row in _ROW_TABLE_EFFECT, under each source: its kind and rule hash by field value
+_EFFECT_TABLE_ROW_OF_EFFECT: dict[tuple[EffectKind, TargetRule | None, EffectSource], int] = {}
 
 # Each Modifier's row in _ROW_TABLE_MODIFIER, under each owner: a Modifier hashes by field value
 _MODIFIER_TABLE_ROW_OF_MODIFIER: dict[tuple[Modifier, ModifierOwner], int] = {}
@@ -307,7 +310,9 @@ def _encode_batch_effect_pending_into(
         batch_effect_table_row.append(
             TABLE_ROW_EMPTY
             if effect is None
-            else _get_effect_table_row(effect, EffectSource.PENDING)
+            else _get_effect_table_row(
+                effect.effect_kind, get_target_rule(effect), EffectSource.PENDING
+            )
         )
 
     encode_table_rows_into(
@@ -658,18 +663,30 @@ def _encode_tokens_into(game_state: GameState, tokens: Sequence[Token]) -> list[
                 )
 
                 # Effects
-                effects_sure, effects_possible = get_move_effects_shown(entity, ascension)
-                effects_prev_1 = get_move_effects(entity, ascension, entity.move_history[-1:])
-                effects_prev_2 = get_move_effects(entity, ascension, entity.move_history[-2:-1])
-                idx_moves = range(get_num_moves(entity, ascension))
-                effects_moveset = get_move_effects(entity, ascension, idx_moves)
-                effect_table_rows = _get_effect_table_rows(
-                    (effects_sure, EffectSource.MONSTER_MOVE),
-                    (effects_possible, EffectSource.MONSTER_MOVE_POSSIBLE),
-                    (effects_prev_1, EffectSource.MONSTER_MOVE_PREV_1),
-                    (effects_prev_2, EffectSource.MONSTER_MOVE_PREV_2),
-                    (effects_moveset, EffectSource.MONSTER_MOVESET),
+                effect_templates_sure, effect_templates_possible = get_move_effect_templates_shown(
+                    entity, ascension
                 )
+                effect_templates_prev_1 = get_move_effect_templates(
+                    entity, ascension, entity.move_history[-1:]
+                )
+                effect_templates_prev_2 = get_move_effect_templates(
+                    entity, ascension, entity.move_history[-2:-1]
+                )
+                idx_moves = range(get_num_moves(entity, ascension))
+                effect_templates_moveset = get_move_effect_templates(entity, ascension, idx_moves)
+                effect_table_rows = [
+                    _get_effect_table_row(
+                        effect_template.effect_kind, effect_template.target_rule, effect_source
+                    )
+                    for effect_templates, effect_source in (
+                        (effect_templates_sure, EffectSource.MONSTER_MOVE),
+                        (effect_templates_possible, EffectSource.MONSTER_MOVE_POSSIBLE),
+                        (effect_templates_prev_1, EffectSource.MONSTER_MOVE_PREV_1),
+                        (effect_templates_prev_2, EffectSource.MONSTER_MOVE_PREV_2),
+                        (effect_templates_moveset, EffectSource.MONSTER_MOVESET),
+                    )
+                    for effect_template in effect_templates
+                ]
 
                 # Modifiers
                 modifier_table_rows = [
@@ -736,19 +753,23 @@ def _get_effect_table_rows(*effects_by_source: tuple[Sequence[Effect], EffectSou
         The rows' indexes in the Effect row table, in row order.
     """
     return [
-        _get_effect_table_row(effect, effect_source)
+        _get_effect_table_row(effect.effect_kind, get_target_rule(effect), effect_source)
         for effects, effect_source in effects_by_source
         for effect in effects
     ]
 
 
-def _get_effect_table_row(effect: Effect, effect_source: EffectSource) -> int:
+def _get_effect_table_row(
+    effect_kind: EffectKind, target_rule: TargetRule | None, effect_source: EffectSource
+) -> int:
     """Find an Effect's row in the Effect row table, adding the row the first time it comes.
 
     Parameters
     ----------
-    effect : Effect
-        The Effect.
+    effect_kind : EffectKind
+        The Effect's kind.
+    target_rule : TargetRule | None
+        The rule its targets resolve by; None when it resolves no target.
     effect_source : EffectSource
         What applies the Effect.
 
@@ -757,12 +778,14 @@ def _get_effect_table_row(effect: Effect, effect_source: EffectSource) -> int:
     int
         The row's index in _ROW_TABLE_EFFECT.
     """
-    effect_table_row = _EFFECT_TABLE_ROW_OF_EFFECT.get((effect, effect_source))
+    effect_table_row = _EFFECT_TABLE_ROW_OF_EFFECT.get((effect_kind, target_rule, effect_source))
     if effect_table_row is not None:
         return effect_table_row
 
-    effect_table_row = add_row(_ROW_TABLE_EFFECT, make_effect_row(effect, effect_source))
-    _EFFECT_TABLE_ROW_OF_EFFECT[effect, effect_source] = effect_table_row
+    effect_table_row = add_row(
+        _ROW_TABLE_EFFECT, make_effect_row(effect_kind, target_rule, effect_source)
+    )
+    _EFFECT_TABLE_ROW_OF_EFFECT[effect_kind, target_rule, effect_source] = effect_table_row
 
     return effect_table_row
 

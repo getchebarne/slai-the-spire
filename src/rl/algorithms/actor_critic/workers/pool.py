@@ -9,8 +9,8 @@ import torch
 import torch.multiprocessing as mp
 from slai import Action
 from slai import ActionType
-from slai import EffectRelicGrantRandom
-from slai import EffectRelicLose
+from slai import EffectKindRelicGrantRandom
+from slai import EffectKindRelicLose
 from slai import EventOption
 from slai import GameEnv
 from slai import GameState
@@ -552,8 +552,8 @@ def _new_env_pandora(ascension: int) -> tuple[GameEnv, GameState]:
         option_swap = next(
             option
             for option in options
-            if {type(effect) for effect in option.effects}
-            >= {EffectRelicLose, EffectRelicGrantRandom}
+            if {type(effect.effect_kind) for effect in option.effects}
+            >= {EffectKindRelicLose, EffectKindRelicGrantRandom}
         )
 
         # Take the swap outside the policy, and keep the game if it granted Pandora's Box
