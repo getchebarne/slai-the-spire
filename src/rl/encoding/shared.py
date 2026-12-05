@@ -25,15 +25,17 @@ from src.rl.types import Tag
 _ENCODING_DIM_STASIS_SLOT = MAX_MONSTERS
 ENCODING_DIM_STASIS_SLOT_SPARSE = 1
 
-# The outgoing columns: what a Card play would take off each slot's Monster
+# The outgoing columns: what a Card play or a Potion would take off each slot's Monster
 _OUTGOING_HEALTH_LOST_MAX = int(MAX_SCALED * SCALE_HEALTH)  # Where its scalar clips
 _OUTGOING_LINEAR_SQRT_THRESHOLD = 25
 _OUTGOING_DIM = get_piecewise_dim(0, _OUTGOING_HEALTH_LOST_MAX, _OUTGOING_LINEAR_SQRT_THRESHOLD)
 _OUTGOING_OHE_DIM = MAX_MONSTERS * _OUTGOING_DIM
 
-# Most nonzero outgoing columns a row holds: a slot's scalar, its two knots and its lethal flag
+# Most nonzero outgoing columns a row holds: a slot's scalar, two knots, a lethal or trigger flag
 ENCODING_DIM_OUTGOING_CARD_SPARSE = 4 * MAX_MONSTERS
-ENCODING_DIM_OUTGOING_MONSTER_SPARSE = 4
+
+# A Monster's own slot holds both flags when one hand Card kills it and another fires its trigger
+ENCODING_DIM_OUTGOING_MONSTER_SPARSE = 5
 
 # The Tag columns: a Multi-Hot over the Tags
 _ENCODING_DIM_TAG = len(Tag)
@@ -46,6 +48,7 @@ OFF_SHARED_STASIS_SLOT = _alloc("stasis_slot", _ENCODING_DIM_STASIS_SLOT)
 OFF_SHARED_OUTGOING_HEALTH_LOST = _alloc("outgoing_health_lost", MAX_MONSTERS, MAX_MONSTERS)
 _OFF_SHARED_OUTGOING_HEALTH_LOST_OHE = _alloc("outgoing_health_lost_ohe", _OUTGOING_OHE_DIM)
 _OFF_SHARED_OUTGOING_IS_LETHAL = _alloc("outgoing_is_lethal", MAX_MONSTERS, MAX_MONSTERS)
+_OFF_SHARED_OUTGOING_IS_TRIGGER_FIRED = _alloc("outgoing_is_trigger_fired", MAX_MONSTERS)
 OFF_SHARED_TAG = _alloc("tag", _ENCODING_DIM_TAG, ENCODING_DIM_TAG_SPARSE)
 
 ENCODING_DIM_SHARED = sum(w for _, w, _ in _CHANNEL_LAYOUT_SHARED)
@@ -102,20 +105,23 @@ def encode_shared_stasis_slot_into(slot: int, np_shared: np.ndarray) -> None:
 
 
 def encode_shared_outgoing_into(
-    slot: int, health_lost: int, is_lethal: bool, np_shared: np.ndarray
+    slot: int, health_lost: int, is_lethal: bool, is_trigger_fired: bool, np_shared: np.ndarray
 ) -> None:
-    """Write what a Card play would take off a slot's Monster at that slot's outgoing columns.
+    """Write what a Card play or a Potion would take off a slot's Monster at its outgoing columns.
 
     Parameters
     ----------
     slot : int
-        The slot of a Monster the token's Card's play would land on, or of the token's Monster.
+        The slot of a Monster the token's Card or Potion would land on, or of the token's Monster.
     health_lost : int
-        The HP the token's Card would take off that Monster, or the most one playable hand Card
-        would take off the token's Monster.
+        The HP the token's Card or Potion would take off that Monster, or the most one playable
+        hand Card would take off the token's Monster.
     is_lethal : bool
-        Whether the token's Card would kill that Monster, or whether one playable hand Card would
-        kill the token's Monster.
+        Whether the token's Card or Potion would kill that Monster, or whether one playable hand
+        Card would kill the token's Monster.
+    is_trigger_fired : bool
+        Whether the token's Card or Potion would fire that Monster's HP trigger and leave it alive,
+        or whether one playable hand Card would fire the token's Monster's.
     np_shared : np.ndarray
         (ENCODING_DIM_SHARED,) float32. The token's shared block, written in place.
     """
@@ -128,6 +134,7 @@ def encode_shared_outgoing_into(
         np_shared[_OFF_SHARED_OUTGOING_HEALTH_LOST_OHE + slot * _OUTGOING_DIM :][:_OUTGOING_DIM],
     )
     np_shared[_OFF_SHARED_OUTGOING_IS_LETHAL + slot] = float(is_lethal)
+    np_shared[_OFF_SHARED_OUTGOING_IS_TRIGGER_FIRED + slot] = float(is_trigger_fired)
 
 
 def encode_shared_tag_into(tags: Iterable[Tag], np_shared: np.ndarray) -> None:

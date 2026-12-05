@@ -12,11 +12,20 @@ from slai import MAX_TORII_DAMAGE
 from slai import MIN_BOOT_DAMAGE
 from slai import MIN_TORII_DAMAGE
 from slai import TORII_DAMAGE_LANDED
+from slai import CandidatePool
 from slai import Modifier
 from slai import ModifierKind
+from slai import Monster
+from slai import MonsterName
+from slai import SelectionKindAll
+from slai import Target
 
 from src.rl.constants import INVINCIBLE_STACKS_OF_ASCENSION
 from src.rl.types import EntityKind
+
+
+# Champ's Anger and Time Eater's Haste come below half HP, once per Combat
+MONSTER_NAMES_HALF_HEALTH_ULTIMATE = {MonsterName.Champ, MonsterName.TimeEater}
 
 
 @dataclass
@@ -234,3 +243,110 @@ def deal_damage(combatant: Combatant, amount: int, entity_kind_source: EntityKin
     # Accumulate lost health if any
     if damage_over_block > 0:
         lose_health(combatant, damage_over_block, entity_kind_source)
+
+
+def reaches_monster(target: Target | None) -> bool:
+    """Return whether an Effect with `target` reaches a Monster its Card or Potion is aimed at.
+
+    It does when it targets the selected Monster or every Monster, with no filter. A random
+    target reaches no Monster for sure.
+
+    Parameters
+    ----------
+    target : Target | None
+        The Effect's target; None for an Effect without one.
+
+    Returns
+    -------
+    bool
+        Whether it reaches the Monster.
+    """
+    match target:
+        case Target(candidate_pool=CandidatePool.MonsterSelected, filters=[]):
+            return True
+        case Target(
+            candidate_pool=CandidatePool.Monsters, filters=[], selection_kind=SelectionKindAll()
+        ):
+            return True
+
+    return False
+
+
+def get_health_to_trigger(
+    name: MonsterName,
+    health: int,
+    health_max: int,
+    ultimate_used: bool,
+    stacks_of_modifier_kind: dict[ModifierKind, int],
+) -> int | None:
+    """Return the HP loss that fires the Monster's HP trigger.
+
+    Parameters
+    ----------
+    name : MonsterName
+        The Monster's name.
+    health : int
+        The Monster's health.
+    health_max : int
+        The Monster's max health.
+    ultimate_used : bool
+        Whether the Monster has used its once-per-Combat move below half HP.
+    stacks_of_modifier_kind : dict[ModifierKind, int]
+        The Monster's Modifiers: each kind's stacks.
+
+    Returns
+    -------
+    int | None
+        The HP, 0 when the trigger has fired; None for a Monster with no trigger waiting.
+    """
+    if ModifierKind.ModeShift in stacks_of_modifier_kind:
+        return max(stacks_of_modifier_kind[ModifierKind.ModeShift], 0)
+
+    health_half = health_max // 2
+
+    # Split at half or less, the once-per-Combat moves below half
+    if ModifierKind.Splittable in stacks_of_modifier_kind:
+        return max(health - health_half, 0)
+
+    if name in MONSTER_NAMES_HALF_HEALTH_ULTIMATE and not ultimate_used:
+        return max(health - health_half + 1, 0)
+
+    return None
+
+
+def get_outgoing_slot(
+    combatant_monster: Combatant,
+    monster: Monster,
+    stacks_of_modifier_kind: dict[ModifierKind, int],
+) -> tuple[int, bool, bool]:
+    """Return a slot's outgoing entry, once a play's or a Potion's hits have landed on its Monster.
+
+    Parameters
+    ----------
+    combatant_monster : Combatant
+        The Monster, every hit landed on it.
+    monster : Monster
+        The Monster as it stood before the hits.
+    stacks_of_modifier_kind : dict[ModifierKind, int]
+        Its Modifiers before the hits: each kind's stacks.
+
+    Returns
+    -------
+    tuple[int, bool, bool]
+        The HP it lost, whether that killed it, and whether that fired its HP trigger
+        (`get_health_to_trigger`) and left it alive.
+    """
+    health_to_trigger = get_health_to_trigger(
+        monster.name,
+        monster.health,
+        monster.health_max,
+        monster.ultimate_used,
+        stacks_of_modifier_kind,
+    )
+    is_trigger_fired = (
+        not combatant_monster.is_lethal
+        and health_to_trigger is not None
+        and 0 < health_to_trigger <= combatant_monster.health_lost
+    )
+
+    return combatant_monster.health_lost, combatant_monster.is_lethal, is_trigger_fired

@@ -21,6 +21,8 @@ from src.rl.constants import INTENT_INSTANCES_MAX
 from src.rl.constants import MONSTER_TEMPLATES
 from src.rl.constants import SCALE_GOLD
 from src.rl.constants import SCALE_HEALTH
+from src.rl.encoding.damage import MONSTER_NAMES_HALF_HEALTH_ULTIMATE
+from src.rl.encoding.damage import get_health_to_trigger
 from src.rl.encoding.damage import get_poison_tick
 from src.rl.encoding.damage import get_stacks_of_modifier_kind
 from src.rl.encoding.damage import make_combatant
@@ -68,55 +70,9 @@ _DIM_MAX_HEALTH_OHE = get_piecewise_dim(1, _HEALTH_MAX, _MAX_HEALTH_LINEAR_SQRT_
 # Its turn starts until Poison alone kills it: past this, the channel reads none
 _POISON_TICKS_MAX = 10
 
-# Champ's Anger and Time Eater's Haste come below half HP, once per Combat
-_MONSTER_NAMES_HALF_HEALTH_ULTIMATE = {MonsterName.Champ, MonsterName.TimeEater}
-
-
-def _health_to_trigger(
-    name: MonsterName,
-    health: int,
-    health_max: int,
-    ultimate_used: bool,
-    stacks_of_modifier_kind: dict[ModifierKind, int],
-) -> int | None:
-    """Return the HP loss that fires the Monster's HP trigger.
-
-    Parameters
-    ----------
-    name : MonsterName
-        The Monster's name.
-    health : int
-        The Monster's health.
-    health_max : int
-        The Monster's max health.
-    ultimate_used : bool
-        Whether the Monster has used its once-per-Combat move below half HP.
-    stacks_of_modifier_kind : dict[ModifierKind, int]
-        The Monster's Modifiers: each kind's stacks.
-
-    Returns
-    -------
-    int | None
-        The HP, 0 when the trigger has fired; None for a Monster with no trigger waiting.
-    """
-    if ModifierKind.ModeShift in stacks_of_modifier_kind:
-        return max(stacks_of_modifier_kind[ModifierKind.ModeShift], 0)
-
-    health_half = health_max // 2
-
-    # Split at half or less, the once-per-Combat moves below half
-    if ModifierKind.Splittable in stacks_of_modifier_kind:
-        return max(health - health_half, 0)
-
-    if name in _MONSTER_NAMES_HALF_HEALTH_ULTIMATE and not ultimate_used:
-        return max(health - health_half + 1, 0)
-
-    return None
-
-
 # The trigger's largest HP loss: each template at its top HP roll, its Modifiers as spawned
 _HEALTH_TO_TRIGGER_MAX = max(
-    _health_to_trigger(
+    get_health_to_trigger(
         template.name,
         template.hp_range[1],
         template.hp_range[1],
@@ -204,7 +160,7 @@ def _poison_ticks_to_kill(
     stacks_poison = stacks_of_modifier_kind.get(ModifierKind.Poison, 0)
     stacks_regen = stacks_of_modifier_kind.get(ModifierKind.Regeneration, 0)
     can_roll_debuffs_clear = (
-        monster.name in _MONSTER_NAMES_HALF_HEALTH_ULTIMATE and not monster.ultimate_used
+        monster.name in MONSTER_NAMES_HALF_HEALTH_ULTIMATE and not monster.ultimate_used
     )
 
     # Anger or Haste clears the Poison on its move, behind that turn's tick
@@ -248,7 +204,7 @@ def _poison_ticks_to_kill(
 def encode_monster_into(
     monster: Monster,
     incoming: Incoming | None,
-    outgoing_monster: list[tuple[int, bool]],
+    outgoing_monster: list[tuple[int, bool, bool]],
     ascension: int,
     np_own: np.ndarray,
     np_shared: np.ndarray,
@@ -261,9 +217,9 @@ def encode_monster_into(
         The Monster.
     incoming : Incoming | None
         What ending the turn now would cost (incoming.py); None when Runic Dome hides the intents.
-    outgoing_monster : list[tuple[int, bool]]
+    outgoing_monster : list[tuple[int, bool, bool]]
         What each playable hand Card whose play lands on it would take off it (card.py's
-        `project_outgoing`): (HP lost, lethal).
+        `project_outgoing`): (HP lost, lethal, trigger fired).
     ascension : int
         The game's ascension, which picks the Monster's movesets and sets Invincible's cap on the
         health a Poison tick takes.
@@ -294,7 +250,7 @@ def encode_monster_into(
         np_own[_OFF_MONSTER_POISON_TICKS_TO_KILL + poison_ticks - 1] = 1.0
 
     # HP to its trigger
-    health_to_trigger = _health_to_trigger(
+    health_to_trigger = get_health_to_trigger(
         monster.name,
         monster.health,
         monster.health_max,
@@ -383,12 +339,13 @@ def encode_monster_into(
     # Stasis slot. Shared w/ Cards in the stasis pile
     encode_shared_stasis_slot_into(monster.slot, np_shared)
 
-    # Outgoing: the best playable hand Card's. Shared w/ hand Cards
+    # Outgoing: the best playable hand Card's. Shared w/ hand Cards and Potions
     if outgoing_monster:
         encode_shared_outgoing_into(
             monster.slot,
-            max(health_lost_card for health_lost_card, _ in outgoing_monster),
-            any(is_lethal_card for _, is_lethal_card in outgoing_monster),
+            max(health_lost_card for health_lost_card, _, _ in outgoing_monster),
+            any(is_lethal_card for _, is_lethal_card, _ in outgoing_monster),
+            any(is_trigger_fired_card for _, _, is_trigger_fired_card in outgoing_monster),
             np_shared,
         )
 

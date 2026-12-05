@@ -1,12 +1,25 @@
 import numpy as np
+from slai import MAX_MONSTERS
+from slai import EffectDamageDeal
+from slai import GameState
 from slai import Potion
 from slai import PotionName
 from slai import PotionRarity
 
+from src.rl.encoding.damage import deal_damage
+from src.rl.encoding.damage import get_outgoing_slot
+from src.rl.encoding.damage import get_stacks_of_modifier_kind
+from src.rl.encoding.damage import make_combatant
+from src.rl.encoding.damage import reaches_monster
 from src.rl.encoding.layout import make_channel_allocator
+from src.rl.encoding.shared import encode_shared_outgoing_into
 from src.rl.encoding.shared import encode_shared_price_into
 from src.rl.encoding.shared import encode_shared_tag_into
 from src.rl.encoding.shared import get_record_key_price
+from src.rl.tokens import get_entities
+from src.rl.tokens import get_monster_entities
+from src.rl.types import EntityKind
+from src.rl.types import Outgoing
 from src.rl.types import RecordKeyPotion
 from src.rl.types import Tag
 
@@ -37,9 +50,14 @@ _TAGS_OF_POTION_NAME: dict[PotionName, tuple[Tag, ...]] = {
 
 
 def encode_potion_into(
-    potion: Potion, usable: bool, gold: int, np_own: np.ndarray, np_shared: np.ndarray
+    potion: Potion,
+    usable: bool,
+    gold: int,
+    outgoing: Outgoing | None,
+    np_own: np.ndarray,
+    np_shared: np.ndarray,
 ) -> None:
-    """Write a Potion's token: its own columns, then its price and its Tags.
+    """Write a Potion's token: its own columns, then its price, outgoing and Tags.
 
     Every input besides the Potion is in the Potion's record key (`get_record_key_potion`), so a
     new input goes in the key too.
@@ -52,6 +70,9 @@ def encode_potion_into(
         Whether the policy can drink it: the engine's `Potion.usable` with the masks folded in.
     gold : int
         The Character's gold, which its price is read against.
+    outgoing : Outgoing | None
+        What drinking it would take off each slot's Monster (`project_outgoing_potion`); None
+        when it deals no damage or is out of the belt.
     np_own : np.ndarray
         (ENCODING_DIM_POTION,) float32. The Potion's own range of its token row, written in place.
     np_shared : np.ndarray
@@ -67,11 +88,22 @@ def encode_potion_into(
     # Shop price
     encode_shared_price_into(potion.price, gold, np_shared)
 
+    # Outgoing. Shared w/ Cards and Monsters
+    if outgoing is not None:
+        for slot, outgoing_slot in enumerate(outgoing):
+            if outgoing_slot is not None:
+                health_lost, is_lethal, is_trigger_fired = outgoing_slot
+                encode_shared_outgoing_into(
+                    slot, health_lost, is_lethal, is_trigger_fired, np_shared
+                )
+
     # Tags. Shared w/ Cards and Relics
     encode_shared_tag_into(_TAGS_OF_POTION_NAME.get(potion.name, ()), np_shared)
 
 
-def get_record_key_potion(potion: Potion, usable: bool, gold: int) -> RecordKeyPotion:
+def get_record_key_potion(
+    potion: Potion, usable: bool, gold: int, outgoing: Outgoing | None
+) -> RecordKeyPotion:
     """Make a Potion's record key: its identity_hash and everything else its row reads.
 
     Parameters
@@ -82,10 +114,74 @@ def get_record_key_potion(potion: Potion, usable: bool, gold: int) -> RecordKeyP
         Whether the policy can drink it: the engine's `Potion.usable` with the masks folded in.
     gold : int
         The Character's gold, which its price is read against.
+    outgoing : Outgoing | None
+        What drinking it would take off each slot's Monster (`project_outgoing_potion`); None
+        when it deals no damage or is out of the belt.
 
     Returns
     -------
     RecordKeyPotion
-        Its identity_hash, whether the policy can drink it, and the gold when it has a price.
+        Its identity_hash, whether the policy can drink it, the gold when it has a price, and what
+        drinking it would take off each slot's Monster.
     """
-    return (potion.identity_hash, usable, get_record_key_price(potion.price, gold))
+    return (potion.identity_hash, usable, get_record_key_price(potion.price, gold), outgoing)
+
+
+def project_outgoing_potion(game_state: GameState) -> dict[int, Outgoing]:
+    """Return what drinking each belt Potion now would take off each slot's Monster.
+
+    Its hits are its `EffectDamageDeal`s that reach a Monster (Sacred Bark's doubling is in their
+    amounts), not a Card's hits: no Strength, Weak, Vulnerable or The Boot changes them. Intangible
+    clamps each, block takes them first, and Invincible caps the HP lost at what it has left this
+    turn. An area Potion's values hold for every slot at once, a targeted one's for aiming it at
+    each slot. It fires a Monster's HP trigger (`get_health_to_trigger`) when its HP lost reaches
+    it and the Monster lives.
+
+    Not counted: Sadistic Nature's hit for a debuff a Potion lands, what a death sets off (Corpse
+    Explosion), and the work a drink at an open selection waits behind (a halted play's sweeps,
+    Choke's HP loss, Curl Up's or Malleable's block).
+
+    Parameters
+    ----------
+    game_state : GameState
+        The state to read.
+
+    Returns
+    -------
+    dict[int, Outgoing]
+        Each belt Potion's (HP lost, lethal, trigger fired) against each slot, by the Potion's id,
+        for those with such a hit; None at the slots with no Monster or a half-dead one. Empty
+        outside Combat.
+    """
+    if game_state.combat is None:
+        return {}
+
+    # A half-dead Monster takes nothing
+    monsters = [monster for monster in get_monster_entities(game_state) if not monster.half_dead]
+    stacks_of_monster = {
+        monster.id: get_stacks_of_modifier_kind(monster.modifiers) for monster in monsters
+    }
+
+    outgoing_of_potion: dict[int, Outgoing] = {}
+    for potion in get_entities(game_state, game_state.id_potions, Potion):
+        damages = [
+            effect.amount
+            for effect in potion.effects
+            if isinstance(effect, EffectDamageDeal) and reaches_monster(effect.target)
+        ]
+        if not damages:
+            continue
+
+        outgoing: list[tuple[int, bool, bool] | None] = [None] * MAX_MONSTERS
+        for monster in monsters:
+            combatant_monster = make_combatant(
+                EntityKind.MONSTER, monster.health, monster.block, stacks_of_monster[monster.id]
+            )
+            for damage in damages:
+                deal_damage(combatant_monster, damage, None)
+            outgoing[monster.slot] = get_outgoing_slot(
+                combatant_monster, monster, stacks_of_monster[monster.id]
+            )
+        outgoing_of_potion[potion.id] = tuple(outgoing)
+
+    return outgoing_of_potion
