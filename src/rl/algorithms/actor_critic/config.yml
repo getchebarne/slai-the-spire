@@ -15,7 +15,7 @@ curriculum:
   ascension_max: 20
   promote_win_rate: 0.50
   promote_streak: 2
-  curriculum_step: 0.25
+  curriculum_step: 0.50
 
 ppo:
   lam: 0.95 # GAE
