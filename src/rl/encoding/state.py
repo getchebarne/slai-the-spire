@@ -91,6 +91,7 @@ from src.rl.types import StateCollection
 from src.rl.types import States
 from src.rl.types import Token
 from src.rl.utils import action_masked
+from src.rl.utils import card_plays_capped
 
 
 # A token's row in the token row table, then its Effect rows and its Modifier rows in theirs
@@ -512,6 +513,7 @@ def _encode_tokens_into(game_state: GameState, tokens: Sequence[Token]) -> list[
     character = get_character(game_state)
     incoming = project_incoming(game_state)
     outgoing_of_card = project_outgoing(game_state)
+    plays_capped = card_plays_capped(game_state)
 
     # What the Card rows weigh their cost against: outside Combat, a turn's energy
     energy = (
@@ -556,14 +558,18 @@ def _encode_tokens_into(game_state: GameState, tokens: Sequence[Token]) -> list[
                 # What playing it would take off each slot's Monster, while it is in the hand
                 outgoing = outgoing_of_card.get(entity.id)
 
+                # The turn's play cap closes the plays the engine still lists
+                playable = entity.playable and not plays_capped
+
                 record_key_card = get_record_key_card(
-                    entity, energy, draw_below, gold, slot_holder, play_source, outgoing
+                    entity, playable, energy, draw_below, gold, slot_holder, play_source, outgoing
                 )
                 record = _RECORD_OF_CARD.get(record_key_card)
                 if record is None:
                     np_row = np.zeros(ENCODING_DIM_TOKEN, dtype=np.float32)
                     encode_card_into(
                         entity,
+                        playable,
                         energy,
                         draw_below,
                         gold,
@@ -643,7 +649,7 @@ def _encode_tokens_into(game_state: GameState, tokens: Sequence[Token]) -> list[
                 outgoing_monster: list[tuple[int, bool]] = []
                 for card in get_entities(game_state, outgoing_of_card, Card):
                     outgoing_slot = outgoing_of_card[card.id][entity.slot]
-                    if card.playable and outgoing_slot is not None:
+                    if card.playable and not plays_capped and outgoing_slot is not None:
                         outgoing_monster.append(outgoing_slot)
 
                 ascension = game_state.ascension
