@@ -639,7 +639,7 @@ def _encode_tokens_into(game_state: GameState, tokens: Sequence[Token]) -> list[
                     _RECORD_OF_POTION[record_key_potion] = record
 
             case Monster():
-                # What each playable hand Card that hits it would take off it
+                # What each playable hand Card whose play lands on it would take off it
                 outgoing_monster: list[tuple[int, bool]] = []
                 for card in get_entities(game_state, outgoing_of_card, Card):
                     outgoing_slot = outgoing_of_card[card.id][entity.slot]

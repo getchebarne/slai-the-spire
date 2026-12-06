@@ -262,7 +262,7 @@ def encode_monster_into(
     incoming : Incoming | None
         What ending the turn now would cost (incoming.py); None when Runic Dome hides the intents.
     outgoing_monster : list[tuple[int, bool]]
-        What each playable hand Card that hits it would take off it (card.py's
+        What each playable hand Card whose play lands on it would take off it (card.py's
         `project_outgoing`): (HP lost, lethal).
     ascension : int
         The game's ascension, which picks the Monster's movesets and sets Invincible's cap on the

@@ -99,7 +99,7 @@ def encode_shared_outgoing_into(
     Parameters
     ----------
     slot : int
-        The slot of a Monster the token's Card would hit, or of the token's Monster.
+        The slot of a Monster the token's Card's play would land on, or of the token's Monster.
     health_lost : int
         The HP the token's Card would take off that Monster, or the most one playable hand Card
         would take off the token's Monster.
