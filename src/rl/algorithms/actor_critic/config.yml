@@ -1,7 +1,7 @@
 exp_name: ppo/EFFECT-IIIf
 seed: 0
 num_iterations: 1.0e+6
-gamma: 0.999  # Horizon 1 / (1 - γ) ~= 1000 steps
+gamma: 0.999  # Horizon 1 / (1 - γ) ~= 1000 turns
 
 cadence:
   log_every: 10
