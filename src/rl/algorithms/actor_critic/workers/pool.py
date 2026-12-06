@@ -18,6 +18,7 @@ from slai import RelicName
 
 from src.rl.actions import engine_action
 from src.rl.algorithms.actor_critic.curriculum import ascensions
+from src.rl.algorithms.actor_critic.envs import EVAL_SEEDS
 from src.rl.algorithms.actor_critic.envs import EpisodeResult
 from src.rl.algorithms.actor_critic.envs import new_env
 from src.rl.algorithms.actor_critic.envs import step_env
@@ -518,7 +519,7 @@ def _new_env_training(ascension: int, pandora_share: float) -> tuple[GameEnv, Ga
     if pandora_share > 0 and random.random() < pandora_share:
         return _new_env_pandora(ascension)
 
-    return new_env(ascension, random.randint(0, 2**31 - 1))
+    return new_env(ascension, _new_seed_training())
 
 
 def _new_env_pandora(ascension: int) -> tuple[GameEnv, GameState]:
@@ -541,7 +542,7 @@ def _new_env_pandora(ascension: int) -> tuple[GameEnv, GameState]:
         Strike and Defend transformed.
     """
     while True:
-        env, game_state = new_env(ascension, random.randint(0, 2**31 - 1))
+        env, game_state = new_env(ascension, _new_seed_training())
 
         # Neow's boss Relic swap: the option that loses a Relic and grants a random one
         options = (
@@ -562,3 +563,14 @@ def _new_env_pandora(ascension: int) -> tuple[GameEnv, GameState]:
         )
         if relic_held(game_state, RelicName.PandorasBox):
             return env, game_state
+
+
+def _new_seed_training() -> int:
+    """Draw a training game's seed, above every eval seed.
+
+    Returns
+    -------
+    int
+        The seed, in [EVAL_SEEDS.stop, 2**31).
+    """
+    return random.randint(EVAL_SEEDS.stop, 2**31 - 1)
