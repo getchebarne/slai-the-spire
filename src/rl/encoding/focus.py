@@ -10,7 +10,8 @@ from slai import SelectionKindInput
 from slai import SelectionKindInputUpTo
 
 from src.rl.constants import SCALE_HEALTH
-from src.rl.encoding.effect import catalog_effects
+from src.rl.encoding.effect import catalog_effect_templates
+from src.rl.encoding.effect import get_target_rule
 from src.rl.encoding.layout import make_channel_allocator
 from src.rl.encoding.scalars import get_linear_norm
 
@@ -97,14 +98,14 @@ def encode_focus_into(game_state: GameState, np_out: np.ndarray) -> None:
     np_out[_OFF_FOCUS_KIND + derive_focus(game_state)] = 1.0
 
     # Pending input
-    target = pending.target if pending is not None else None
-    if target is not None:
-        selection_kind = target.selection_kind
+    target_rule = None if pending is None else get_target_rule(pending)
+    if pending is not None and target_rule is not None:
+        selection_kind = target_rule.selection_kind
         if isinstance(selection_kind, (SelectionKindInput, SelectionKindInputUpTo)):
-            if target.candidate_pool not in _INPUT_POOLS:
+            if target_rule.candidate_pool not in _INPUT_POOLS:
                 raise ValueError(
-                    f"Input selection from unexpected pool {target.candidate_pool}"
-                    f" (pending {type(pending).__name__})"
+                    f"Input selection from unexpected pool {target_rule.candidate_pool}"
+                    f" (pending {type(pending.effect_kind).__name__})"
                 )
 
             np_out[_OFF_FOCUS_PENDING_COUNT] = selection_kind.count / MAX_SIZE_CARD_PILE_HAND
@@ -142,12 +143,12 @@ def encode_focus_into(game_state: GameState, np_out: np.ndarray) -> None:
 def _check_tables() -> None:
     """Check the input pools cover exactly the pools the catalog's halts select from."""
     halting: set[CandidatePool] = set()
-    for effect in catalog_effects():
-        target = effect.target
-        if target is None:
+    for effect_template in catalog_effect_templates():
+        target_rule = effect_template.target_rule
+        if target_rule is None:
             continue
-        if isinstance(target.selection_kind, (SelectionKindInput, SelectionKindInputUpTo)):
-            halting.add(target.candidate_pool)
+        if isinstance(target_rule.selection_kind, (SelectionKindInput, SelectionKindInputUpTo)):
+            halting.add(target_rule.candidate_pool)
     if _INPUT_POOLS != halting:
         raise RuntimeError(
             "Halting-pool tables drifted: _INPUT_POOLS and the catalog's halting pools "

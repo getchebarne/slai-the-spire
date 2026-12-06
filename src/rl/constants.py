@@ -38,11 +38,11 @@ BLOCK_MAX_ENTITY = max(
     for value in (
         template.block_start,
         *(
-            effect.amount
+            effect_template.effect_kind.amount
             for moveset in template.movesets
             for move in moveset
-            for effect in move.effects
-            if isinstance(effect, _slai.EffectBlockGain)
+            for effect_template in move.effect_templates
+            if isinstance(effect_template.effect_kind, _slai.EffectKindBlockGain)
         ),
     )
 )

@@ -13,9 +13,9 @@ from slai import MAP_ROW_TREASURE
 from slai import ActionType
 from slai import CardName
 from slai import ChestKind
-from slai import EffectHealthDelta
-from slai import EffectRelicGrantPool
-from slai import EffectRoomEnter
+from slai import EffectKindHealthDelta
+from slai import EffectKindRelicGrantPool
+from slai import EffectKindRoomEnter
 from slai import EventName
 from slai import PotionName
 from slai import RelicName
@@ -259,7 +259,8 @@ def event_option_wasted(game_state: slai.GameState, id_option: int) -> bool:
                 game_state, [event.id_event_options[3]], slai.EventOption
             )
             leave_free = not any(
-                isinstance(effect, EffectHealthDelta) for effect in option_leave.effects
+                isinstance(effect.effect_kind, EffectKindHealthDelta)
+                for effect in option_leave.effects
             )
 
             return idx_option in (1, 2) or (idx_option == 0 and leave_free)
@@ -440,7 +441,7 @@ def _enters_secret_portal(game_state: slai.GameState, action: slai.Action) -> bo
     id_option = action.ids[0]
     (option,) = get_entities(game_state, [id_option], slai.EventOption)
 
-    return any(isinstance(effect, EffectRoomEnter) for effect in option.effects)
+    return any(isinstance(effect.effect_kind, EffectKindRoomEnter) for effect in option.effects)
 
 
 def _lets_nloth_take_key_sapphire(game_state: slai.GameState, action: slai.Action) -> bool:
@@ -478,8 +479,8 @@ def _lets_nloth_take_key_sapphire(game_state: slai.GameState, action: slai.Actio
             (option,) = get_entities(game_state, [id_option], slai.EventOption)
 
             return any(
-                isinstance(effect, EffectRelicGrantPool)
-                and RelicName.NlothsHungryFace in effect.pool
+                isinstance(effect.effect_kind, EffectKindRelicGrantPool)
+                and RelicName.NlothsHungryFace in effect.effect_kind.pool
                 for effect in option.effects
             )
         case ActionType.RoomExit:

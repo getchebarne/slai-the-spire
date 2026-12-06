@@ -4,8 +4,8 @@ from collections.abc import Iterable
 import numpy as np
 from slai import FACTOR_VULN
 from slai import MAX_MOVE_HISTORY
-from slai import Effect
-from slai import EffectDebuffsClear
+from slai import EffectKindDebuffsClear
+from slai import EffectTemplate
 from slai import IntentKind
 from slai import ModifierKind
 from slai import Monster
@@ -209,9 +209,9 @@ def _poison_ticks_to_kill(
 
     # Anger or Haste clears the Poison on its move, behind that turn's tick
     debuffs_clear_next = can_roll_debuffs_clear and any(
-        isinstance(effect, EffectDebuffsClear)
-        for effects in get_move_effects_shown(monster, ascension)
-        for effect in effects
+        isinstance(effect_template.effect_kind, EffectKindDebuffsClear)
+        for effect_templates in get_move_effect_templates_shown(monster, ascension)
+        for effect_template in effect_templates
     )
 
     # No tick touches its block
@@ -444,11 +444,13 @@ def get_num_moves(monster: Monster, ascension: int) -> int:
     return len(_MOVESETS[ascension][monster.name][0])
 
 
-def get_move_effects(monster: Monster, ascension: int, idx_moves: Iterable[int]) -> list[Effect]:
-    """Return the Effects of the moves at some indexes of the Monster's moveset.
+def get_move_effect_templates(
+    monster: Monster, ascension: int, idx_moves: Iterable[int]
+) -> list[EffectTemplate]:
+    """Return the Effect templates of the moves at some indexes of the Monster's moveset.
 
-    While the Monster's spawn roll is hidden, an index gives the Effects of every move a roll
-    can put there.
+    While the Monster's spawn roll is hidden, an index gives the Effect templates of every move a
+    roll can put there.
 
     Parameters
     ----------
@@ -461,19 +463,21 @@ def get_move_effects(monster: Monster, ascension: int, idx_moves: Iterable[int])
 
     Returns
     -------
-    list[Effect]
-        Each move's Effects, in the indexes' order.
+    list[EffectTemplate]
+        Each move's Effect templates, in the indexes' order.
     """
     return [
-        effect
+        effect_template
         for idx_move in idx_moves
         for move in _get_moves(monster, ascension, idx_move)
-        for effect in move.effects
+        for effect_template in move.effect_templates
     ]
 
 
-def get_move_effects_shown(monster: Monster, ascension: int) -> tuple[list[Effect], list[Effect]]:
-    """Return the Effects of the moves the Monster's intent shows.
+def get_move_effect_templates_shown(
+    monster: Monster, ascension: int
+) -> tuple[list[EffectTemplate], list[EffectTemplate]]:
+    """Return the Effect templates of the moves the Monster's intent shows.
 
     Parameters
     ----------
@@ -484,10 +488,10 @@ def get_move_effects_shown(monster: Monster, ascension: int) -> tuple[list[Effec
 
     Returns
     -------
-    effects_sure : list[Effect]
-        The Effects every such move has.
-    effects_possible : list[Effect]
-        The Effects only some of them have.
+    effect_templates_sure : list[EffectTemplate]
+        The Effect templates every such move has.
+    effect_templates_possible : list[EffectTemplate]
+        The Effect templates only some of them have.
     """
     moves = [
         move
@@ -497,11 +501,16 @@ def get_move_effects_shown(monster: Monster, ascension: int) -> tuple[list[Effec
     if not moves:
         return [], []
 
-    effects_sure = [
-        effect for effect in moves[0].effects if all(effect in move.effects for move in moves)
+    effect_templates_sure = [
+        effect_template
+        for effect_template in moves[0].effect_templates
+        if all(effect_template in move.effect_templates for move in moves)
     ]
-    effects_possible = [
-        effect for move in moves for effect in move.effects if effect not in effects_sure
+    effect_templates_possible = [
+        effect_template
+        for move in moves
+        for effect_template in move.effect_templates
+        if effect_template not in effect_templates_sure
     ]
 
-    return effects_sure, effects_possible
+    return effect_templates_sure, effect_templates_possible

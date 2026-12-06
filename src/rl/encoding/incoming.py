@@ -17,8 +17,8 @@ from slai import AmountRelative
 from slai import Card
 from slai import CardName
 from slai import CardPile
-from slai import EffectCardDiscoverSelect
-from slai import EffectHealthDelta
+from slai import EffectKindCardDiscoverSelect
+from slai import EffectKindHealthDelta
 from slai import GameState
 from slai import Intent
 from slai import ModifierKind
@@ -193,7 +193,8 @@ def _get_revives(game_state: GameState) -> list[int]:
     revives_char = []
     for potion in get_entities(game_state, game_state.id_potions, Potion):
         if potion.name == PotionName.Fairy:
-            amount = cast(AmountRelative, cast(EffectHealthDelta, potion.effects[0]).amount)
+            effect_kind = cast(EffectKindHealthDelta, potion.effects[0].effect_kind)
+            amount = cast(AmountRelative, effect_kind.amount)
             revives_char.append(max(health_max_char * amount.numerator // amount.denominator, 1))
 
     relics = get_entities(game_state, game_state.id_relics, Relic)
@@ -243,8 +244,9 @@ def project_incoming(game_state: GameState) -> Incoming | None:
     # Codex in the first pass, with Orichalcum already landed
     effect_pending = game_state.effect_pending
     if not combat.turn_end_started or (
-        isinstance(effect_pending, EffectCardDiscoverSelect)
-        and effect_pending.card_pile == CardPile.Draw
+        effect_pending is not None
+        and isinstance(effect_pending.effect_kind, EffectKindCardDiscoverSelect)
+        and effect_pending.effect_kind.card_pile == CardPile.Draw
     ):
         # The first pass: Orichalcum, Plated Armor, the Cards that play themselves out of hand
         if combatant_char.block == 0 and RelicName.Orichalcum in relic_names:
