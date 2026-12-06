@@ -3,6 +3,7 @@ import threading
 import time
 from contextlib import ExitStack
 from dataclasses import dataclass
+from typing import cast
 
 import torch
 from torch.utils.tensorboard import SummaryWriter
@@ -67,7 +68,7 @@ def train(
 ) -> None:
     """Train the model with PPO on the Actor's rollouts, resuming the run's checkpoint if any.
 
-    Rank 0 alone logs, saves checkpoints and runs the eval batteries.
+    Rank 0 alone logs and saves checkpoints; every rank plays its block of each eval battery.
 
     Parameters
     ----------
@@ -132,13 +133,14 @@ def train(
 
     with ExitStack() as stack:
         writer = None
-        evaluator = None
 
-        # Rank 0 alone logs, checkpoints and evaluates: greedy fixed-seed games in a side process
+        # Rank 0 alone logs and checkpoints
         if rank_info.rank == 0:
             writer = stack.enter_context(SummaryWriter(experiment_dir(exp_name)))
-            evaluator = start_eval(model_config, gamma, rank_info.device)
-            stack.callback(stop_evaluator, evaluator)
+
+        # Every rank plays its block of the greedy fixed-seed eval games in a side process
+        evaluator = start_eval(model_config, gamma, rank_info)
+        stack.callback(stop_evaluator, evaluator)
 
         # The Actor process plays one update behind; the Learner's own RNG keeps runs reproducible
         actor_handle = start_actor(
@@ -197,9 +199,8 @@ def train(
                 for group in optimizer.param_groups:
                     group["lr"] = lr
 
-            # Rank 0: log a finished eval battery and step the curriculum on its win rate
-            if evaluator is not None and writer is not None:
-                _finish_eval(evaluator, writer, run_state, curriculum, rank_info.device)
+            # Join a finished eval battery; rank 0 logs it and steps the curriculum on its win rate
+            _finish_eval(evaluator, writer, run_state, curriculum, rank_info)
 
             # Broadcast rank 0's curriculum position to the rest of the GPUs
             run_state.ascension_current = distributed.broadcast_float(
@@ -209,8 +210,8 @@ def train(
             # Publish the updated weights to the Actor
             publish(actor_handle, model, iteration + 1, run_state.ascension_current)
 
-            # Rank 0: submit an eval battery when one is due
-            if evaluator is not None and iteration % cadence_config.eval_every == 0:
+            # Submit an eval battery when one is due, each rank its block
+            if iteration % cadence_config.eval_every == 0:
                 submit_eval(evaluator, model, iteration, run_state.ascension_current)
 
             # Measure the iteration's samples per second
@@ -295,32 +296,34 @@ def _print_start(
 
 def _finish_eval(
     evaluator: Evaluator,
-    writer: SummaryWriter,
+    writer: SummaryWriter | None,
     run_state: RunState,
     curriculum: AscensionCurriculum,
-    device: torch.device,
+    rank_info: RankInfo,
 ) -> None:
-    """Log an eval battery, if one has finished, and step the curriculum on its win rate.
+    """Join an eval battery, if one has finished; rank 0 logs it and steps the curriculum on it.
+
+    Every rank calls it at every iteration.
 
     Parameters
     ----------
     evaluator : Evaluator
-        The eval process.
-    writer : SummaryWriter
-        Rank 0's writer.
+        This rank's eval process.
+    writer : SummaryWriter | None
+        Rank 0's writer; None on every other rank.
     run_state : RunState
-        The run's progress, its curriculum position and streak stepped in place.
+        The run's progress, its curriculum position and streak stepped in place on rank 0.
     curriculum : AscensionCurriculum
         The curriculum's settings.
-    device : torch.device
-        The device the eval process plays on.
+    rank_info : RankInfo
+        This rank and its device, where the ranks join the battery and its eval process plays.
     """
-    # A finished eval battery, polled without blocking, logs at its own iteration
-    battery = poll_eval(evaluator)
-    if battery is None:
+    # A finished eval battery, polled without waiting on its games, logs at its own iteration
+    battery = poll_eval(evaluator, rank_info.device)
+    if battery is None or rank_info.rank != 0:
         return
 
-    metrics_eval = log_eval(writer, battery, device)
+    metrics_eval = log_eval(cast(SummaryWriter, writer), battery, rank_info.device)
     step_curriculum(
         run_state, metrics_eval[MetricKey.WIN_RATE], battery.ascension_current, curriculum
     )

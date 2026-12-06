@@ -13,7 +13,9 @@ from slai import GameEnv
 from slai import GameState
 
 from src.rl.actions import engine_action
+from src.rl.algorithms.actor_critic import distributed
 from src.rl.algorithms.actor_critic.curriculum import ascensions
+from src.rl.algorithms.actor_critic.distributed import RankInfo
 from src.rl.algorithms.actor_critic.envs import EVAL_SEEDS
 from src.rl.algorithms.actor_critic.envs import EpisodeResult
 from src.rl.algorithms.actor_critic.envs import new_env
@@ -40,7 +42,7 @@ class EvalBatteryResults:
     iteration: int                        # The iteration whose weights it played
     ascension_current: float              # The curriculum position it played at
     episode_results: list[EpisodeResult]  # In seed order
-    bytes_reserved_peak: int              # The eval process's peak GPU memory; 0 on the CPU
+    bytes_reserved_peak: int              # This rank's eval process's peak GPU memory; 0 on CPU
 
 
 @dataclass
@@ -59,6 +61,7 @@ class _EvalConfig:
     model_config: dict[str, Any]
     gamma: float
     device: torch.device
+    block: slice  # Its rank's block of EVAL_SEEDS, by index
 
     # The Learner process's torch settings, which a spawned process doesn't inherit
     matmul_precision: str
@@ -66,15 +69,16 @@ class _EvalConfig:
     use_duck_shape: bool
 
 
-def _run_eval_battery(
-    model: ActorCritic, gamma: float, ascension_current: float, device: torch.device
+def _run_eval_block(
+    model: ActorCritic, gamma: float, ascension_current: float, block: slice, device: torch.device
 ) -> list[EpisodeResult]:
-    """Run the battery at curriculum position ascension_current, every game in lockstep.
+    """Run a block of the battery at curriculum position ascension_current, in lockstep.
 
-    The games play training's mix of levels at ascension_current: the first
+    The battery's games play training's mix of levels at ascension_current: the first
     round(frac(ascension_current)*games) play the frontier level ceil(ascension_current), the rest
-    floor(ascension_current). Each step runs one greedy forward over the games still running, until
-    every game ends, reaches the step limit or is softlocked.
+    floor(ascension_current); a block keeps its games' levels. Each step runs one greedy forward
+    over the block's games still running, until every one ends, reaches the step limit or is
+    softlocked.
 
     Parameters
     ----------
@@ -84,25 +88,29 @@ def _run_eval_battery(
         The discount the rewards and discounted returns use.
     ascension_current : float
         The curriculum position.
+    block : slice
+        The block of EVAL_SEEDS to play, by index.
     device : torch.device
         The model's device.
 
     Returns
     -------
     list[EpisodeResult]
-        The battery's finished episodes, in seed order.
+        The block's finished episodes, in seed order.
     """
+    batch_seed = EVAL_SEEDS[block]
+    batch_ascension = ascensions(ascension_current, len(EVAL_SEEDS))[block]
     batch_env: list[GameEnv] = []
     batch_game_state: list[GameState] = []
-    for ascension, seed in zip(ascensions(ascension_current, len(EVAL_SEEDS)), EVAL_SEEDS):
+    for ascension, seed in zip(batch_ascension, batch_seed):
         env, game_state = new_env(ascension, seed)
         batch_env.append(env)
         batch_game_state.append(game_state)
 
-    episode_results = [EpisodeResult() for _ in EVAL_SEEDS]
+    episode_results = [EpisodeResult() for _ in batch_seed]
 
     # The games still running, by index in seed order
-    batch_idx_game = list(range(len(EVAL_SEEDS)))
+    batch_idx_game = list(range(len(batch_seed)))
     states_reserved: States[Reserved] | None = None
     with torch.no_grad():
         while batch_idx_game:
@@ -111,7 +119,7 @@ def _run_eval_battery(
                 legal_actions = batch_env[idx_game].get_legal_actions()
                 if not legal_actions:
                     raise RuntimeError(
-                        f"Non-terminal state has no legal action (seed={EVAL_SEEDS[idx_game]}, "
+                        f"Non-terminal state has no legal action (seed={batch_seed[idx_game]}, "
                         f"step={episode_results[idx_game].length})"
                     )
 
@@ -155,10 +163,12 @@ def _run_eval_battery(
     return episode_results
 
 
-def start_eval(model_config: dict[str, Any], gamma: float, device: torch.device) -> Evaluator:
-    """Start the eval process, idle until its first weights arrive.
+def start_eval(model_config: dict[str, Any], gamma: float, rank_info: RankInfo) -> Evaluator:
+    """Start this rank's eval process, idle until its first weights arrive.
 
-    It plays on `device` with the Learner's torch settings, as the Actor does.
+    It plays the rank's block of each battery on the rank's device, with the Learner's torch
+    settings, as the Actor does. The ranks' blocks split EVAL_SEEDS in rank order, their sizes at
+    most one apart.
 
     Parameters
     ----------
@@ -166,8 +176,8 @@ def start_eval(model_config: dict[str, Any], gamma: float, device: torch.device)
         ActorCritic's keyword arguments, for the eval process's own model.
     gamma : float
         The discount the batteries' rewards and discounted returns use.
-    device : torch.device
-        The device the eval process plays on.
+    rank_info : RankInfo
+        This rank, the number of ranks and this rank's device.
 
     Returns
     -------
@@ -177,7 +187,11 @@ def start_eval(model_config: dict[str, Any], gamma: float, device: torch.device)
     eval_config = _EvalConfig(
         model_config=model_config,
         gamma=gamma,
-        device=device,
+        device=rank_info.device,
+        block=slice(
+            len(EVAL_SEEDS) * rank_info.rank // rank_info.world_size,
+            len(EVAL_SEEDS) * (rank_info.rank + 1) // rank_info.world_size,
+        ),
         matmul_precision=torch.get_float32_matmul_precision(),
         deterministic=torch.are_deterministic_algorithms_enabled(),
         use_duck_shape=torch.fx.experimental._config.use_duck_shape,
@@ -194,18 +208,18 @@ def start_eval(model_config: dict[str, Any], gamma: float, device: torch.device)
 def submit_eval(
     evaluator: Evaluator, model: ActorCritic, iteration: int, ascension_current: float
 ) -> None:
-    """Hand the eval process the model's CPU weights for a battery at `ascension_current`.
+    """Hand the eval process the model's CPU weights for its block of a battery.
 
-    It does nothing while a battery is running.
+    It does nothing while a battery is running. Every rank calls it at the same iterations.
 
     Parameters
     ----------
     evaluator : Evaluator
-        The eval process, marked busy once handed the weights.
+        This rank's eval process, marked busy once handed the weights.
     model : ActorCritic
         The model whose weights the battery plays.
     iteration : int
-        The iteration the weights are from, which the battery's result carries back.
+        The iteration the weights are from, which the block's result carries back.
     ascension_current : float
         The curriculum position the battery plays at.
     """
@@ -215,26 +229,42 @@ def submit_eval(
         evaluator.busy = True
 
 
-def poll_eval(evaluator: Evaluator) -> EvalBatteryResults | None:
-    """Return a finished battery, or None.
+def poll_eval(evaluator: Evaluator, device: torch.device) -> EvalBatteryResults | None:
+    """Return a finished battery, every rank's block joined in seed order, or None.
+
+    Every rank calls it at the same iterations: while a battery runs, the ranks agree on whether
+    every block is back.
 
     Parameters
     ----------
     evaluator : Evaluator
-        The eval process, marked idle once its battery's result is taken.
+        This rank's eval process, marked idle once the battery is joined.
+    device : torch.device
+        This rank's device, where the ranks agree.
 
     Returns
     -------
     EvalBatteryResults | None
-        The finished battery; None while no battery has finished.
+        The finished battery, its episodes the same on every rank; None while no battery is
+        running or any rank's block is still running.
     """
     _check_alive(evaluator)
-    if not evaluator.busy or not evaluator.conn.poll():
+    if not evaluator.busy:
         return None
-    
-    evaluator.busy = False
 
-    return evaluator.conn.recv()
+    # The battery is finished once every rank's block is back
+    if distributed.any_rank(not evaluator.conn.poll(), device):
+        return None
+
+    evaluator.busy = False
+    iteration, ascension_current, episode_results, bytes_reserved_peak = evaluator.conn.recv()
+
+    return EvalBatteryResults(
+        iteration,
+        ascension_current,
+        distributed.gather_episode_results(episode_results),
+        bytes_reserved_peak,
+    )
 
 
 def stop_evaluator(evaluator: Evaluator) -> None:
@@ -283,7 +313,7 @@ def _cpu_state_dict(model: ActorCritic) -> dict[str, torch.Tensor]:
 
 
 def _eval_loop(conn: Connection, eval_config: _EvalConfig) -> None:
-    """Play a battery on each set of weights that arrives and send back its result.
+    """Play its rank's block of a battery on each set of weights that arrives and send it back.
 
     It ends once the Learner is gone.
 
@@ -291,7 +321,8 @@ def _eval_loop(conn: Connection, eval_config: _EvalConfig) -> None:
     ----------
     conn : Connection
         The eval process's end of the pipe: the weights, their iteration and the curriculum
-        position come in, the battery's result goes out.
+        position come in; the iteration and the position go back out with the block's finished
+        episodes and the process's peak GPU memory.
     eval_config : _EvalConfig
         The eval process's config, fixed for the run.
     """
@@ -325,13 +356,15 @@ def _eval_loop(conn: Connection, eval_config: _EvalConfig) -> None:
             return
         
         model.load_state_dict(state_dict)
-        episode_results = _run_eval_battery(model, eval_config.gamma, ascension_current, device)
+        episode_results = _run_eval_block(
+            model, eval_config.gamma, ascension_current, eval_config.block, device
+        )
         bytes_reserved_peak = 0
         if device.type == "cuda":
             bytes_reserved_peak = torch.cuda.max_memory_reserved(device)
 
         try:
-            conn.send(EvalBatteryResults(iteration, ascension_current, episode_results, bytes_reserved_peak))
+            conn.send((iteration, ascension_current, episode_results, bytes_reserved_peak))
         except BrokenPipeError:
             # The Learner is gone
             return
