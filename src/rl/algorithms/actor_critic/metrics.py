@@ -139,7 +139,7 @@ def log_eval(writer: SummaryWriter, battery: EvalBatteryResults, device: torch.d
     battery : EvalBatteryResults
         The finished battery, logged at the iteration whose weights it played.
     device : torch.device
-        The eval process's device.
+        Rank 0's device, where its eval process plays.
 
     Returns
     -------
@@ -154,7 +154,7 @@ def log_eval(writer: SummaryWriter, battery: EvalBatteryResults, device: torch.d
         battery.ascension_current,
     )
 
-    # The eval process's peak GPU memory
+    # Rank 0's eval process's peak GPU memory
     if device.type == "cuda":
         _write_metrics(
             writer,
