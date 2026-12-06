@@ -97,7 +97,7 @@ def _run_eval_battery(
     batch_env: list[GameEnv] = []
     batch_game_state: list[GameState] = []
     for ascension, seed in zip(ascensions(ascension_current, len(_EVAL_SEEDS)), _EVAL_SEEDS):
-        env, game_state = new_env(ascension, seed)
+        env, game_state = new_env(ascension, seed, neow_mini=False)
         batch_env.append(env)
         batch_game_state.append(game_state)
 
